@@ -1,0 +1,223 @@
+(function () {
+  'use strict';
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var T = (window.WPMC && WPMC.i18n) || {};
+
+  /** sprintf for %s, %d and %1$s / %2$d style placeholders. */
+  function f(str) {
+    var args = Array.prototype.slice.call(arguments, 1), i = 0;
+    return String(str || '').replace(/%(?:(\d+)\$)?([sd])/g, function (m, pos, type) {
+      var v = pos ? args[parseInt(pos, 10) - 1] : args[i++];
+      return type === 'd' ? String(parseInt(v, 10) || 0) : String(v);
+    });
+  }
+  function fmt(b) {
+    var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+    while (b >= 1024 && i < 4) { b /= 1024; i++; }
+    return b.toFixed(i ? 1 : 0).replace('.', '.') + ' ' + u[i];
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function post(action, data, timeoutMs) {
+    var body = new URLSearchParams(Object.assign({ action: action, nonce: WPMC.nonce }, data || {}));
+    var opts = { method: 'POST', credentials: 'same-origin', body: body, keepalive: body.toString().length < 60000 };
+    // A request the server never answers (worker killed, proxy holding the connection) must not
+    // leave the page waiting forever: abort it and let the caller retry.
+    var ctl = (timeoutMs && typeof AbortController !== 'undefined') ? new AbortController() : null, timer = null;
+    if (ctl) { opts.signal = ctl.signal; timer = setTimeout(function () { ctl.abort(); }, timeoutMs); }
+    var status = 0;
+    function fail(msg, retry) { var er = new Error(msg); er.retry = retry; return er; }   // retry: a passing problem, worth repeating
+    return fetch(WPMC.ajax, opts)
+      .then(function (r) { status = r.status; return r.json().then(function (j) { if (j === -1 || j === 0) throw new Error('Your session has expired. Please reload the page and try again.'); return j; }, function () { throw fail(f(T.badResponse, r.status), true); }); },
+            function (e) { throw fail(e && e.name === 'AbortError' ? f(T.noAnswer, Math.round(timeoutMs / 1000)) : T.network, true); })
+      .then(function (j) {
+        if (timer) clearTimeout(timer);
+        if (!j.success) throw fail(typeof j.data === 'string' ? j.data : T.reqFailed, status === 429);
+        return j.data;
+      }, function (e) { if (timer) clearTimeout(timer); throw e; });
+  }
+
+  // ---- scan -----------------------------------------------------------------------
+  var busy = false;
+  function setStatus(t) { var s = $('#wpmc-status'); if (s) s.textContent = t; }
+  function setBar(p) {
+    var b = $('#wpmc-bar'); if (!b) return;
+    b.style.display = 'block'; b.firstElementChild.style.width = p + '%';
+  }
+  async function step() {
+    var err;
+    for (var i = 0; i < 5; i++) {
+      try { return await post('wpmc_scan_step', null, 120000); } catch (e) {
+        err = e;
+        setStatus(f(T.retrying, i + 1, e.message));
+        await sleep(2000 * (i + 1));
+      }
+    }
+    throw err;
+  }
+  async function runScan(fresh) {
+    if (busy) return; busy = true;
+    $$('#wpmc-scan-start,#wpmc-scan-resume,#wpmc-scan-cancel,[data-wpmc="run-safe"]').forEach(function (b) { b.disabled = true; });
+    try {
+      if (fresh) { setStatus(T.starting); setBar(0); await post('wpmc_scan_start'); }
+      var r;
+      do {
+        r = await step();
+        setStatus(r.message); setBar(r.pct);
+        if (r.wait) await sleep(3000);   // another step still holds the lock: do not hammer the server
+      } while (!r.done);
+      setStatus(T.finished);
+      setTimeout(function () { location.reload(); }, 600);
+    } catch (e) {
+      setStatus(f(T.error, e.message));
+      busy = false;
+      $$('#wpmc-scan-start,#wpmc-scan-resume,#wpmc-scan-cancel,[data-wpmc="run-safe"]').forEach(function (b) { b.disabled = false; });
+    }
+  }
+  var el;
+  if ((el = $('#wpmc-scan-start'))) el.addEventListener('click', function () { runScan(true); });
+  if ((el = $('#wpmc-scan-resume'))) el.addEventListener('click', function () { runScan(false); });
+  if ((el = $('#wpmc-scan-cancel'))) el.addEventListener('click', function () {
+    if (!confirm(T.cancelConfirm)) return;
+    post('wpmc_scan_cancel').then(function () { location.reload(); }, function (e) { setStatus(f(T.error, e.message)); });
+  });
+
+  // ---- selection --------------------------------------------------------------------
+  function boxes() { return $$('.wpmc-cb'); }
+  function selected() { return boxes().filter(function (b) { return b.checked; }); }
+  function updateCount() {
+    boxes().forEach(function (b) { var c = b.closest('.wpmc-card'); if (c) c.classList.toggle('sel', b.checked); });
+    var c = $('#wpmc-count'); if (!c || c.dataset.cat) return;   // lists of proposed files show the server-side count
+    var sel = selected(), bytes = sel.reduce(function (v, b) { return v + (Number(b.dataset.size) || 0); }, 0);
+    c.textContent = sel.length ? f(T.selected, sel.length) + (bytes ? ' (' + fmt(bytes) + ')' : '') : '';
+  }
+  document.addEventListener('change', function (e) { if (e.target.classList && e.target.classList.contains('wpmc-cb')) updateCount(); });
+
+  // ---- quarantine -------------------------------------------------------------------
+  function qStatus(t, html) { var s = $('#wpmc-q-status'); if (!s) return; if (html) s.innerHTML = t; else s.textContent = t; }
+  function showSkips(reasons) {
+    var log = $('#wpmc-q-log'); if (!log) return;
+    log.textContent = '';
+    var keys = Object.keys(reasons);
+    if (!keys.length) return;
+    var p = document.createElement('p'); p.textContent = T.skippedHead; log.appendChild(p);
+    var ul = document.createElement('ul'); ul.style.listStyle = 'disc'; ul.style.marginLeft = '20px';
+    keys.forEach(function (k) {
+      var li = document.createElement('li');
+      li.textContent = k + ': ' + reasons[k].n + (reasons[k].example ? ' (' + T.eg + ' ' + reasons[k].example + ')' : '');
+      ul.appendChild(li);
+    });
+    log.appendChild(ul);
+  }
+
+  /** A request that fails for a passing reason (busy lock, slow host, dropped connection) is repeated a few times before the whole run stops. */
+  async function postRetry(action, data, timeoutMs) {
+    for (var attempt = 0; ; attempt++) {
+      try { return await post(action, data, timeoutMs); }
+      catch (e) {
+        if (attempt >= 4 || !e.retry) throw e;
+        await sleep(3000 + attempt * 2000);
+      }
+    }
+  }
+
+  /** opts: {ids:[...]} or {cats:['exact','orphan']}; dry = check only. */
+  async function pass(opts, dry, report) {
+    var total = { moved: 0, bytes: 0, seen: 0, reasons: {} };
+    function add(r) {
+      total.moved += r.moved; total.bytes += r.bytes; total.seen += r.seen;
+      (r.skipped || []).forEach(function (s) {
+        var why = s[1]; var o = total.reasons[why] || (total.reasons[why] = { n: 0, example: s[0] }); o.n++;
+      });
+      var extra = (r.skipped_n || 0) - (r.skipped || []).length;
+      if (extra > 0) { var o2 = total.reasons[T.more] || (total.reasons[T.more] = { n: 0, example: '' }); o2.n += extra; }
+      report(total);
+    }
+    if (opts.cats) {
+      for (var c = 0; c < opts.cats.length; c++) {
+        var cursor = 0, r;
+        do {
+          r = await postRetry('wpmc_q_run', { cat: opts.cats[c], cursor: cursor, dry: dry ? 1 : 0 }, 120000);
+          cursor = r.cursor; add(r);
+        } while (!r.done);
+      }
+    } else {
+      var queue = opts.ids.slice();
+      while (queue.length) {
+        var part = queue.splice(0, 10), rr = await postRetry('wpmc_q_run', { ids: part.join(','), dry: dry ? 1 : 0 }, 120000);
+        if (rr.rest) queue = rr.rest.split(',').concat(queue);   // the server stopped at its time budget: continue with the rest
+        add(rr);
+      }
+    }
+    return total;
+  }
+
+  function lockButtons(on) { $$('.wpmc button, .wpmc-ret input').forEach(function (b) { b.disabled = on; }); }
+
+  async function quarantine(opts) {
+    if (busy) return; busy = true; lockButtons(true);
+    try {
+      qStatus(f(T.checking, 0, 0));
+      var dry = await pass(opts, true, function (t) { qStatus(f(T.checking, t.seen, t.moved)); });
+      showSkips(dry.reasons);
+      if (!dry.moved) { qStatus(T.noneOk); busy = false; lockButtons(false); return; }
+      if (!confirm(f(T.confirmMove, dry.moved, fmt(dry.bytes), WPMC.retention))) { qStatus(T.cancelled); busy = false; lockButtons(false); return; }
+      var real = await pass(opts, false, function (t) { qStatus(f(T.moving, t.moved, fmt(t.bytes))); });
+      showSkips(real.reasons);
+      var msg = document.createElement('span');
+      msg.textContent = f(T.done, real.moved, fmt(real.bytes), WPMC.retention) + ' ';
+      var a = document.createElement('a'); a.href = WPMC.quarantineUrl; a.textContent = T.openQ;
+      var box = $('#wpmc-q-status'); box.textContent = ''; box.appendChild(msg); box.appendChild(a);
+      setTimeout(function () { location.reload(); }, 4000);
+    } catch (e) {
+      qStatus(f(T.error, e.message));
+      busy = false; lockButtons(false);
+    }
+  }
+
+  async function simple(action) {
+    var ids = selected().map(function (b) { return b.value; });
+    if (!ids.length) { qStatus(T.nothingSel); return; }
+    if (action === 'wpmc_q_purge' && !confirm(f(T.purgeConfirm, ids.length))) return;
+    if (busy) return; busy = true; lockButtons(true);
+    try {
+      var msgs = [];
+      for (var i = 0; i < ids.length; i += 25) { msgs.push((await post(action, { ids: ids.slice(i, i + 25).join(',') }, 120000)).message); }
+      qStatus(msgs.join(' '));
+      setTimeout(function () { location.reload(); }, 2000);
+    } catch (e) { qStatus(f(T.error, e.message)); busy = false; lockButtons(false); }
+  }
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.name === 'wpmc-ret') {
+      lockButtons(true);
+      post('wpmc_q_retention', { days: t.value }).then(function () { WPMC.retention = Number(t.value); location.reload(); },
+        function (er) { lockButtons(false); qStatus(f(T.error, er.message)); });
+    }
+  });
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-wpmc]') : null;
+    if (!b) return;
+    var a = b.dataset.wpmc;
+    if (a === 'select-page') { boxes().forEach(function (x) { x.checked = true; }); updateCount(); }
+    else if (a === 'clear') { boxes().forEach(function (x) { x.checked = false; }); updateCount(); }
+    else if (a === 'run') {
+      var ids = selected().map(function (x) { return x.value; });
+      if (!ids.length) { qStatus(T.nothingSel); return; }
+      quarantine({ ids: ids });
+    }
+    else if (a === 'restore') { simple('wpmc_q_restore'); }
+    else if (a === 'purge') { simple('wpmc_q_purge'); }
+  });
+
+  // Helpers for add-ons that add their own screens and buttons (Clearyvo Pro).
+  window.WPMCX = {
+    $: $, $$: $$, T: T, f: f, fmt: fmt, sleep: sleep, post: post, postRetry: postRetry,
+    quarantine: quarantine, qStatus: qStatus, lockButtons: lockButtons, boxes: boxes, updateCount: updateCount,
+    isBusy: function () { return busy; }, setBusy: function (v) { busy = !!v; }
+  };
+  updateCount();
+})();
