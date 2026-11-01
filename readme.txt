@@ -4,7 +4,7 @@ Tags: duplicate images, unused images, cleanup, thumbnails, disk space
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.21.5
+Stable tag: 1.21.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -104,6 +104,9 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 4. The quarantine: restore any file with one click until it is removed for good.
 
 == Changelog ==
+= 1.21.6 =
+* Plugin name in the header matches the readme: Clearyvo Media Cleanup – Duplicate & Unused Images.
+
 = 1.21.5 =
 * Shared Clearyvo framework 2.3.1: the SEO checker is listed as Clearyvo SEO (formerly Image Alt & SEO) everywhere, whichever Clearyvo plugin loads the framework.
 

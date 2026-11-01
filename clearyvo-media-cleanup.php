@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name:       Clearyvo Media Cleanup
+ * Plugin Name:       Clearyvo Media Cleanup – Duplicate & Unused Images
  * Description:       Finds duplicate, unused and oversized images, leftover sizes and backup copies, and moves the ones the site does not need to a restorable quarantine. Clearyvo Pro adds WebP, AVIF and compression.
- * Version:           1.21.5
+ * Version:           1.21.6
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Clearyvo
@@ -31,11 +31,11 @@ add_action(
 			if ( ! has_action( 'admin_notices', 'wpsitechecker_idle_notice' ) ) {
 				add_action( 'admin_notices', 'wpsitechecker_idle_notice' );
 			}
-		} elseif ( ( is_admin() || wp_doing_cron() ) && '1.21.5' !== get_option( 'mediachecker_setup_version' ) ) {
+		} elseif ( ( is_admin() || wp_doing_cron() ) && '1.21.6' !== get_option( 'mediachecker_setup_version' ) ) {
 			// The set-up of activation, once per site and version: WordPress runs no activation on updates, and a
 			// network activation only on the main site of a multisite.
 			wpmc_activate();
-			update_option( 'mediachecker_setup_version', '1.21.5', true );
+			update_option( 'mediachecker_setup_version', '1.21.6', true );
 		}
 	},
 	5
