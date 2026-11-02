@@ -49,6 +49,7 @@ final class WPMC_Admin {
         add_action('wp_ajax_wpmc_q_restore',   ['WPMC_Quarantine', 'ajax_restore']);
         add_action('wp_ajax_wpmc_q_purge',     ['WPMC_Quarantine', 'ajax_purge']);
         add_action('wp_ajax_wpmc_q_retention', ['WPMC_Quarantine', 'ajax_retention']);
+        add_action('wp_ajax_wpmc_promo_hide',  [__CLASS__, 'ajax_promo_hide']);
     }
 
     static function textdomain() {
@@ -95,6 +96,7 @@ final class WPMC_Admin {
         wp_enqueue_style('wpmc-admin');
         wp_add_inline_style('wpmc-admin', self::css());
         wp_add_inline_style('wpmc-admin', '/* Vivid family palette: grass green, sun yellow, orange, pink, blue, purple */.wpmc-panel{border-left-width:5px}.wpmc-panel.muted{border-left-color:#ec4899}.wpmc-tile{border-top-width:4px}.wpmc-tiles .wpmc-tile:nth-child(6n+1){border-top-color:#3b82f6}.wpmc-tiles .wpmc-tile:nth-child(6n+2){border-top-color:#8b5cf6}.wpmc-tiles .wpmc-tile:nth-child(6n+3){border-top-color:#22c55e}.wpmc-tiles .wpmc-tile:nth-child(6n+4){border-top-color:#f97316}.wpmc-tiles .wpmc-tile:nth-child(6n+5){border-top-color:#ec4899}.wpmc-tiles .wpmc-tile:nth-child(6n+6){border-top-color:#facc15}.wpmc-tiles .wpmc-tile.ok{border-top-color:#22c55e}.wpmc-tiles .wpmc-tile.act{border-top-color:#facc15}.wpmc-tiles .wpmc-tile.err{border-top-color:#ef4444}.wpmc-bar>div{background:linear-gradient(90deg,#22c55e,#3b82f6)}.wpmc-steps li.now{box-shadow:inset 0 -3px 0 #2563eb}.wpmc-steps li.done{box-shadow:inset 0 -3px 0 #22c55e}.wpmc-cards .wpmc-card{border-top-width:4px}');
+        wp_add_inline_style('wpmc-admin', self::promo_css());
         wp_enqueue_script('wpmc-admin', plugins_url('assets/admin.js', WPMC_FILE), [], WPMC_VERSION, true);
         $days = WPMC_DB::settings()['retention'];
         wp_localize_script('wpmc-admin', 'WPMC', [
@@ -199,7 +201,8 @@ final class WPMC_Admin {
 .wpmc-toolbar .sp{flex:1}
 .wpmc-msg{max-width:980px;font-size:13px;margin:8px 0}.wpmc-msg:empty{display:none}.wpmc-msg{background:#fff;border-left:4px solid #3b82f6;padding:10px 14px}
 .wpmc-log{max-width:980px;font-size:12px}.wpmc-small{font-size:12px;color:#50575e}
-.wpmc-table td{vertical-align:middle}.wpmc-thumb{width:72px;height:54px;object-fit:contain;background:#f6f7f7;border:1px solid #dcdcde}
+.wpmc-table td{vertical-align:middle}.wpmc-thumb{display:block;width:72px;height:54px;object-fit:contain;background:#f6f7f7;border:1px solid #dcdcde;border-radius:3px}.wpmc-table .wpmc-prev-col{width:80px}
+.wpmc-promo-box{position:relative;max-width:1100px}.wpmc-promo-box .wpsc-promo{padding-right:130px}.wpmc-promo-x{position:absolute;top:12px;right:16px;font-size:12px;color:#646970!important;text-decoration:underline}
 .wpmc details{max-width:980px;margin:10px 0;background:#fff;border:1px solid #dcdcde;border-radius:4px;padding:0 16px}.wpmc summary{cursor:pointer;padding:12px 0;font-weight:600}
 .wpmc details[open] summary{border-bottom:1px solid #f0f0f1;margin-bottom:10px}
 .wpmc-legend dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 14px;align-items:center;margin:8px 0}.wpmc-legend dt{margin:0}.wpmc-legend dd{margin:0;font-size:13px;color:#3c434a}.wpmc-legend .wpmc-badge{margin-top:0}.wpmc-legend p{margin:6px 0 0}
@@ -244,22 +247,79 @@ final class WPMC_Admin {
         return '<input type="checkbox" class="wpmc-cb" value="' . (int) $r->id . '" data-size="' . (int) $r->size . '" aria-label="' . esc_attr(sprintf(/* translators: %s: file path */ __('Select %s', 'clearyvo-media-cleanup'), (string) ($r->rel_path ?? ''))) . '">';
     }
 
-    /** Upgrade banner above a free list: what the same list looks like with Pro. */
+    /** How long "Hide for 30 days" keeps the Pro banner away, per admin user. */
+    const PROMO_HIDE = 30 * DAY_IN_SECONDS;
+
+    private static function promo_hidden() {
+        return (int) get_user_meta(get_current_user_id(), 'wpmc_promo_hidden', true) > time();
+    }
+
+    /** Illustration of the Pro banners: a bundled SVG drawn as the first item of the banner row. */
+    private static function promo_css() {
+        $art = function ($f) { return 'url("' . esc_url(plugins_url('assets/' . $f, WPMC_FILE) . '?ver=' . WPMC_VERSION) . '")'; };
+        return '.wpmc-promo-box .wpsc-promo::before{content:"";flex:none;width:240px;height:150px;background:no-repeat center/contain}'
+            . '.wpmc-promo-box.is-family .wpsc-promo::before{background-image:' . $art('promo-family.svg') . '}'
+            . '.wpmc-promo-box.is-optimize .wpsc-promo::before{background-image:' . $art('promo-optimize.svg') . '}'
+            . '@media (max-width:782px){.wpmc-promo-box .wpsc-promo{padding-right:18px}.wpmc-promo-box .wpsc-promo::before{width:192px;height:120px}.wpmc-promo-x{position:static;display:block;margin:-6px 0 12px}}';
+    }
+
+    /** AJAX: the admin closed the Pro banner. It stays away for 30 days for this user. */
+    static function ajax_promo_hide() {
+        self::auth();
+        update_user_meta(get_current_user_id(), 'wpmc_promo_hidden', time() + self::PROMO_HIDE);
+        wp_send_json_success();
+    }
+
+    /** Pro banner above a list: what Pro adds to the same list. The free list works fully without it; it can be hidden. */
     static function promo($kind) {
         if (self::bulk() && $kind !== 'heavy') return;
-        if (!method_exists('WPSiteChecker_Family', 'pro_banner')) { WPMC_Admin_Opt::upsell_line($kind === 'heavy' ? ['compress', 'webp', 'auto_optimize'] : ['bulk_delete', 'auto_select', 'preview', 'families', 'keep_hint']); return; }
+        if ($kind === 'heavy' && WPMC_Edition::has('compress')) return;
+        if (self::promo_hidden()) return;
+        if (!method_exists('WPSiteChecker_Family', 'pro_banner')) { WPMC_Admin_Opt::upsell_line($kind === 'heavy' ? ['compress', 'webp', 'auto_optimize'] : ['bulk_delete', 'auto_select', 'families', 'keep_hint']); return; }
+        ob_start();
         if ($kind === 'heavy') {
-            if (WPMC_Edition::has('compress')) return;
             WPSiteChecker_Family::pro_banner('mediachecker',
                 __('Make these images lighter right here', 'clearyvo-media-cleanup'),
                 __('No downloading, editing and uploading again: Pro shrinks the images on the server and keeps a verified backup of every original.', 'clearyvo-media-cleanup'),
-                [__('JPEG/PNG compression with backups', 'clearyvo-media-cleanup'), __('WebP and AVIF copies at the same address', 'clearyvo-media-cleanup'), __('New uploads optimised automatically', 'clearyvo-media-cleanup'), __('A preview next to every file', 'clearyvo-media-cleanup')], 'previews');
-            return;
+                [__('JPEG/PNG compression with backups', 'clearyvo-media-cleanup'), __('WebP and AVIF copies at the same address', 'clearyvo-media-cleanup'), __('New uploads optimised automatically', 'clearyvo-media-cleanup'), __('The existing library optimised in the background', 'clearyvo-media-cleanup')]);
+        } else {
+            WPSiteChecker_Family::pro_banner('mediachecker',
+                __('Clean up a big library in one step', 'clearyvo-media-cleanup'),
+                __('Pro groups every copy of a picture together, tells you which one to keep and why, and moves the whole list to the quarantine at once. The same safety checks run before every move.', 'clearyvo-media-cleanup'),
+                [__('Pictures grouped with all their copies', 'clearyvo-media-cleanup'), __('KEEP suggestion with its reason', 'clearyvo-media-cleanup'), __('Everything proposed ticked at once, across all pages', 'clearyvo-media-cleanup'), __('Image compression and WebP/AVIF copies', 'clearyvo-media-cleanup')]);
         }
-        WPSiteChecker_Family::pro_banner('mediachecker',
-            __('See every picture before you remove it', 'clearyvo-media-cleanup'),
-            __('Here you get file names only. With Pro the same list shows a preview of each file, groups the copies of a picture together, and moves everything proposed to the quarantine in one step instead of ticking 50 files per page.', 'clearyvo-media-cleanup'),
-            [__('A preview next to every file', 'clearyvo-media-cleanup'), __('Pictures grouped with all their copies', 'clearyvo-media-cleanup'), __('KEEP suggestion with its reason', 'clearyvo-media-cleanup'), __('Everything proposed ticked at once, bulk removal', 'clearyvo-media-cleanup')], 'previews');
+        $banner = (string) ob_get_clean();
+        if (trim($banner) === '') return;   // a Pro add-on that covers this checker shows no banner
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- printed by pro_banner(), which escapes every part.
+        echo '<div class="wpmc-promo-box ' . ($kind === 'heavy' ? 'is-optimize' : 'is-family') . '">' . $banner
+            . '<button type="button" class="button-link wpmc-promo-x">' . esc_html__('Hide for 30 days', 'clearyvo-media-cleanup') . '</button></div>';
+    }
+
+    /** Header cell of the preview column. Clearyvo Pro may draw its own. */
+    static function preview_head() {
+        if (self::bulk() && method_exists('WPMC_Bulk', 'preview_head')) return WPMC_Bulk::preview_head();
+        return '<th class="wpmc-prev-col">' . esc_html__('Preview', 'clearyvo-media-cleanup') . '</th>';
+    }
+
+    /**
+     * Small preview of a listed file (all editions). Lazy loaded, opens the full file in a new tab.
+     * $small: for big files (heavy images, full-size originals) show the Media Library thumbnail of the same picture
+     * instead of loading the multi-megabyte file 50 times on one page.
+     */
+    static function preview_cell($r, $small = false) {
+        if (self::bulk() && method_exists('WPMC_Bulk', 'preview_cell')) return WPMC_Bulk::preview_cell($r);
+        $full = self::preview_url((string) $r->path);
+        if ($full === '') return '<td class="wpmc-prev-col">&ndash;</td>';
+        $src = '';
+        if ($small && (int) $r->att_id > 0) $src = (string) wp_get_attachment_image_url((int) $r->att_id, 'thumbnail');
+        if ($src === '') $src = $full;
+        return '<td class="wpmc-prev-col"><a href="' . esc_url($full) . '" target="_blank" rel="noopener" title="' . esc_attr__('Open the file in a new tab', 'clearyvo-media-cleanup') . '"><img class="wpmc-thumb" src="' . esc_url($src) . '" alt="" loading="lazy" decoding="async" width="72" height="54"></a></td>';
+    }
+
+    /** Public URL of an image in uploads, or '' (not an image, unsafe path, or the file is gone). */
+    private static function preview_url($rel) {
+        if (WPMC_Images::abs_path($rel) === null || WPMC_Images::uploads()['url'] === '') return '';
+        return self::file_url($rel);
     }
 
     /** Clearyvo Pro adds previews, the kept copy and whole-list moves (its code is not part of this plugin). */
@@ -408,7 +468,7 @@ final class WPMC_Admin {
             echo '</div>';
             if ($safeN && !$blocked && !self::bulk()) {
                 echo '<p class="wpmc-hint">' . esc_html__('Open a list, tick the files you want to remove and move them to quarantine. Before the move every file is checked again against the live site and you confirm. A time to keep them restorable can be chosen in each list.', 'clearyvo-media-cleanup') . '</p>';
-                WPMC_Admin_Opt::upsell_line(['bulk_delete', 'auto_select', 'preview', 'families', 'keep_hint']);
+                WPMC_Admin_Opt::upsell_line(['bulk_delete', 'auto_select', 'families', 'keep_hint']);
             } elseif ($safeN && !$blocked) {
                 WPMC_Bulk::overview_cta($safeN);
             } elseif ($blocked) {
@@ -512,11 +572,11 @@ final class WPMC_Admin {
         self::promo('lists');
         self::pager($total, $per, $page, 'orig');
         $pro = self::bulk();
-        WPSiteChecker_Family::out('<table class="widefat striped wpmc-table"><thead><tr><td class="check-column"></td>' . ($pro ? WPMC_Bulk::preview_head() : '') . '<th>' . esc_html__('Original (moved)', 'clearyvo-media-cleanup') . '</th>' . ($pro ? WPMC_Bulk::keep_head() : '') . '</tr></thead><tbody>');
+        WPSiteChecker_Family::out('<table class="widefat striped wpmc-table"><thead><tr><td class="check-column"></td>' . self::preview_head() . '<th>' . esc_html__('Original (moved)', 'clearyvo-media-cleanup') . '</th>' . ($pro ? WPMC_Bulk::keep_head() : '') . '</tr></thead><tbody>');
         foreach ($rows as $r) {
             $dims = ($r->w && $r->h) ? (int) $r->w . '×' . (int) $r->h . ' px · ' : '';
             WPSiteChecker_Family::out('<tr><th class="check-column" style="padding:10px">' . self::pick_box($r) . '</th>'
-                . ($pro ? WPMC_Bulk::orig_preview_cell($r) : '')
+                . ($pro ? WPMC_Bulk::orig_preview_cell($r) : self::preview_cell($r, true))
                 . '<td><code>' . esc_html($r->path) . '</code><div class="wpmc-small">' . esc_html($dims . self::sz($r->size)) . '</div></td>'
                 . ($pro ? WPMC_Bulk::keep_cell($r) : '') . '</tr>');
         }
@@ -660,7 +720,7 @@ final class WPMC_Admin {
         WPMC_Admin_Plus::view_groups($cat, $last);
     }
 
-    /** Free: the files of a list one under the other, without previews, picture families or KEEP suggestions. */
+    /** Free: the files of a list one under the other, with a small preview, without picture families or KEEP suggestions. */
     static function view_flat($cat, $last) {
         global $wpdb;
         $t = WPMC_DB::t('files');
@@ -681,12 +741,12 @@ final class WPMC_Admin {
         self::promo('lists');
         self::pager($total, $per, $page, $cat);
         $pick = in_array($cat, ['exact', 'visual'], true);
-        echo '<table class="widefat striped wpmc-table"><thead><tr>' . ($pick ? '<td class="check-column"></td>' : '') . '<th>' . esc_html__('File', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th><th></th></tr></thead><tbody>';
+        WPSiteChecker_Family::out('<table class="widefat striped wpmc-table"><thead><tr>' . ($pick ? '<td class="check-column"></td>' : '') . self::preview_head() . '<th>' . esc_html__('File', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th><th></th></tr></thead><tbody>');
         foreach ($rows as $r) {
             $dims = ($r->w && $r->h) ? (int) $r->w . '×' . (int) $r->h . ' px' : '';
             $link = (int) $r->att_id > 0 ? get_edit_post_link((int) $r->att_id, 'raw') : '';
             WPSiteChecker_Family::out('<tr>' . ($pick ? '<th class="check-column" style="padding:10px">' . ($r->decision === 'candidate' ? self::pick_box($r) : '') . '</th>' : '')
-                . '<td><code>' . esc_html($r->path) . '</code><div class="wpmc-small">' . esc_html($dims) . '</div></td><td>' . esc_html(self::sz($r->size)) . '</td>'
+                . self::preview_cell($r) . '<td><code>' . esc_html($r->path) . '</code><div class="wpmc-small">' . esc_html($dims) . '</div></td><td>' . esc_html(self::sz($r->size)) . '</td>'
                 . '<td>' . ($link ? '<a href="' . esc_url($link) . '" target="_blank">' . esc_html__('Open in the Media Library', 'clearyvo-media-cleanup') . '</a>' : '') . '</td></tr>');
         }
         echo '</tbody></table>';
@@ -707,10 +767,9 @@ final class WPMC_Admin {
         $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE decision='candidate' AND cat='orphan' ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $per, ($page - 1) * $per));
         self::promo('lists');
         self::pager($total, $per, $page, 'orphan');
-        $pro = self::bulk();
-        WPSiteChecker_Family::out('<table class="widefat striped wpmc-table"><thead><tr><td class="check-column"></td>' . ($pro ? WPMC_Bulk::preview_head() : '') . '<th>' . esc_html__('File', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th></tr></thead><tbody>');
+        WPSiteChecker_Family::out('<table class="widefat striped wpmc-table"><thead><tr><td class="check-column"></td>' . self::preview_head() . '<th>' . esc_html__('File', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th></tr></thead><tbody>');
         foreach ($rows as $r) {
-            WPSiteChecker_Family::out('<tr><th class="check-column" style="padding:10px">' . self::pick_box($r) . '</th>' . ($pro ? WPMC_Bulk::preview_cell($r) : '') . '<td><code>' . esc_html($r->path) . '</code></td><td>' . esc_html(self::sz($r->size)) . '</td></tr>');
+            WPSiteChecker_Family::out('<tr><th class="check-column" style="padding:10px">' . self::pick_box($r) . '</th>' . self::preview_cell($r) . '<td><code>' . esc_html($r->path) . '</code></td><td>' . esc_html(self::sz($r->size)) . '</td></tr>');
         }
         echo '</tbody></table>';
         self::pager($total, $per, $page, 'orphan');
@@ -759,8 +818,7 @@ final class WPMC_Admin {
         $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000)) ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, self::HEAVY_BYTES, self::MAX_PX, $like, $per, ($page - 1) * $per));
         self::promo('heavy');
         self::pager($total, $per, $page, 'heavy');
-        $pro = self::bulk();
-        WPSiteChecker_Family::out('<table class="widefat striped wpmc-table"><thead><tr>' . ($pro ? WPMC_Bulk::preview_head() : '') . '<th>' . esc_html__('File', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Why', 'clearyvo-media-cleanup') . '</th><th></th></tr></thead><tbody>');
+        WPSiteChecker_Family::out('<table class="widefat striped wpmc-table"><thead><tr>' . self::preview_head() . '<th>' . esc_html__('File', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th><th>' . esc_html__('Why', 'clearyvo-media-cleanup') . '</th><th></th></tr></thead><tbody>');
         foreach ($rows as $r) {
             $why = [];
             if ((int) $r->size > self::HEAVY_BYTES) $why[] = __('heavier than 300 KB', 'clearyvo-media-cleanup');
@@ -768,7 +826,7 @@ final class WPMC_Admin {
             if (preg_match('/\.png$/i', $r->path) && (int) $r->size > 512000) $why[] = __('PNG: probably a photo', 'clearyvo-media-cleanup');
             $dims = ($r->w && $r->h) ? (int) $r->w . '×' . (int) $r->h . ' px' : '';
             $link = (int) $r->att_id > 0 ? get_edit_post_link((int) $r->att_id, 'raw') : '';
-            WPSiteChecker_Family::out('<tr>' . ($pro ? WPMC_Bulk::preview_cell($r) : '')
+            WPSiteChecker_Family::out('<tr>' . self::preview_cell($r, true)
                 . '<td><code>' . esc_html($r->path) . '</code><div class="wpmc-small">' . esc_html($dims) . ((int) $r->refs ? ' · ' . esc_html(sprintf(/* translators: %d: number */ _n('used in %d place', 'used in %d places', (int) $r->refs, 'clearyvo-media-cleanup'), (int) $r->refs)) : '') . '</div></td>'
                 . '<td>' . esc_html(self::sz($r->size)) . '</td><td>' . esc_html(implode(', ', $why)) . '</td>'
                 . '<td>' . ($link ? '<a href="' . esc_url($link) . '" target="_blank">' . esc_html__('Open in the Media Library', 'clearyvo-media-cleanup') . '</a>' : '') . '</td></tr>');

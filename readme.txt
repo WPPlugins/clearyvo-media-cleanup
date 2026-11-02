@@ -1,20 +1,20 @@
 === Clearyvo Media Cleanup – Duplicate & Unused Images ===
 Contributors: kishollo001
-Tags: duplicate images, unused images, cleanup, thumbnails, disk space
+Tags: unused images, duplicate images, media cleaner, unused media, disk space
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.21.6
+Stable tag: 1.21.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Find duplicate, unused and oversized image files in your uploads folder, free up disk space, and restore anything with one click from the quarantine.
+Find and delete unused, duplicate and oversized images in the Media Library and uploads folder. Free up disk space with a restorable quarantine.
 
 == Description ==
 
 **Your uploads folder is bigger than it needs to be.** Images uploaded twice, copies left behind by old themes and page builders, thumbnail sizes WordPress no longer uses, backup folders and full-size originals nobody sees. They fill your hosting space, make every backup slower and larger, and are hard to find by hand.
 
-Clearyvo Media Cleanup finds these files, shows you exactly why each one can go, and moves only the ones you choose to a **restorable quarantine**. Nothing is deleted straight away: if anything is missing, put it back with one click.
+Clearyvo Media Cleanup scans your Media Library and uploads folder for unused images and duplicate images, shows you a preview and exactly why each file can go, and moves only the ones you choose to a **restorable quarantine**. Nothing is deleted straight away: if anything is missing, put it back with one click.
 
 = What it finds =
 
@@ -27,7 +27,7 @@ Clearyvo Media Cleanup finds these files, shows you exactly why each one can go,
 
 = Safe by design =
 
-* **Images in the Media Library are never moved.** Registered duplicates are only listed.
+* **The file a Media Library item uses is never moved.** Registered duplicates are only listed, and a full-size original goes only when its 2560 px copy stays.
 * **Every use is checked** – posts, pages, products, custom fields, page builder data, settings, widgets, the active theme's files and CSS, featured images, galleries, block IDs, the site icon and the logo.
 * **A check-only pass runs first** and shows what would happen.
 * **Right before every move** each file is checked again against the live site.
@@ -37,13 +37,21 @@ Clearyvo Media Cleanup finds these files, shows you exactly why each one can go,
 
 The scan runs in short, resumable steps while the page is open, so it finishes on shared hosting and on libraries with tens of thousands of images, without PHP time-limit errors. Visitors are not affected.
 
+= Free and Pro =
+
+Everything above is free: the full scan, every list with a small preview of each file, the safety checks and the restorable quarantine.
+
+**Unlimited, with no quotas and no account.** There is no file limit, no monthly quota, no time limit, no sign-up and no API key. Everything runs on your own server, and your images are never sent anywhere.
+
+Clearyvo Media Cleanup Pro is a separate add-on for larger libraries: it groups every copy of a picture together, suggests which one to keep and why, moves a whole list to the quarantine in one step, and compresses images and makes WebP/AVIF copies on your server. The free plugin never needs it.
+
 = Part of the Clearyvo family =
 
 Focused plugins that each check one part of your site and share one Site Toolkit menu with a Site health score: broken links, SEO, PDFs, database cleanup, backups, speed and more. The Site Toolkit plugin has every checker in one plugin. More at [wp-sitechecker.com](https://wp-sitechecker.com/).
 
 = How it works =
 
-Every image file in uploads is classified: Media Library originals, registered sizes, pre-scaling originals and image-editor backups (never moved); orphan sizes; files in backup folders; plugin-managed folders and WebP/AVIF copies (never touched); and unregistered files.
+Every image file in uploads is classified: Media Library files, registered sizes and image-editor backups (never moved); full-size originals next to a "-scaled" copy (only on their own list); orphan sizes; files in backup folders; plugin-managed folders and WebP/AVIF copies (never touched); and unregistered files.
 
 Within every group of same-picture files the plugin keeps the best copy in use (referenced, then registered) and the highest-resolution copy. Other copies are only offered when they are unregistered, unreferenced, not recent and verified: identical copies by SHA-256, look-alikes by a two-stage picture comparison (16×16 prefilter, then a strict 32×32 comparison). Anything that does not pass is listed as "unverified" and cannot be quarantined.
 
@@ -64,7 +72,7 @@ Within every group of same-picture files the plugin keeps the best copy in use (
 == Frequently Asked Questions ==
 
 = How do I delete unused images in WordPress? =
-Open Media Cleanup in the admin menu (under Site Toolkit when other Clearyvo plugins are installed) and run a scan. The plugin lists image files your site does not use – duplicate copies, old thumbnail sizes, backup folders and full-size originals – with the reason for each. Tick the ones you want to remove and move them to the quarantine. Images that are registered in the Media Library are never moved.
+Open Media Cleanup in the admin menu (under Site Toolkit when other Clearyvo plugins are installed) and run a scan. The plugin lists image files your site does not use – duplicate copies, old thumbnail sizes, backup folders and full-size originals – with the reason for each. Tick the ones you want to remove and move them to the quarantine. The file a Media Library item uses is never moved.
 
 = How do I find duplicate images in the Media Library? =
 The scan groups files that show the same picture: exact copies (identical bytes) and look-alikes (the same picture at a lower resolution). In each group the copy that is used, or the largest one, is kept. Duplicates that are both registered in the Media Library are listed so you can merge them by hand.
@@ -74,6 +82,9 @@ Yes. Thumbnail files that WordPress no longer lists for an image (for example `p
 
 = Will it make my backups smaller? =
 Yes. Every file removed from uploads is one less file in each backup, so backups get smaller and faster. Quarantined files are kept in a separate folder until they are removed for good; exclude `wp-content/wpmc-quarantine-*` from your backups if you do not want them included meanwhile.
+
+= Is it safe to delete unused media files? =
+Yes, because nothing is deleted at once. Every file is checked again against the live site right before it is moved, and it stays restorable in the quarantine for the days you choose.
 
 = Does it delete my images? =
 No. Files you choose are moved to a private quarantine folder, not deleted. You can put any of them back with one click for 3, 7, 10 or 30 days; only then are they removed for good.
@@ -104,6 +115,18 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 4. The quarantine: restore any file with one click until it is removed for good.
 
 == Changelog ==
+= 1.21.9 =
+* The Pro banners have their own illustrations (bundled SVG, nothing loaded from outside): picture copies going to the quarantine, and a heavy image becoming a light WebP/AVIF copy.
+* No empty banner frame when a Pro add-on already covers Media Cleanup.
+* Upgrade notes and the optimisation panel name Media Cleanup Pro (Clearyvo Pro inside Site Toolkit).
+* Readme: clearer short description and tags, "unlimited, no quotas, no account" spelled out, and the full-size originals are described correctly.
+
+= 1.21.7 =
+* Every list now shows a small preview of each file in the free plugin, so you see the picture before you move it. Big files show the Media Library thumbnail; click a preview to open the file.
+* The Pro banner can be hidden for 30 days, and it now describes what Pro adds instead of what the free plugin lacks.
+* Upgrade notes name Clearyvo Pro consistently.
+* The readme explains what is free and what the Pro add-on adds.
+
 = 1.21.6 =
 * Plugin name in the header matches the readme: Clearyvo Media Cleanup – Duplicate & Unused Images.
 

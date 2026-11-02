@@ -23,7 +23,14 @@ final class WPMC_Admin_Opt {
         ];
         $l = WPMC_Edition::labels();
         WPSiteChecker_Family::out('<div class="wpmc-panel muted"><h2>' . esc_html__('Faster pages and smaller files', 'clearyvo-media-cleanup') . ' ' . self::pill('compress') . '</h2>');
-        if (!$compact) echo '<p>' . esc_html__('Optimisation is part of Clearyvo Pro, the one add-on that unlocks the Pro features of every checker. Your edition is shown below.', 'clearyvo-media-cleanup') . '</p>';
+        if (!$compact) {
+            $prod = WPMC_Edition::pro_product();
+            $intro = $prod === 'Clearyvo Pro'
+                ? __('Optimisation is part of Clearyvo Pro, the one add-on that unlocks the Pro features of every checker. Your edition is shown below.', 'clearyvo-media-cleanup')
+                /* translators: %s: name of a Pro package */
+                : sprintf(__('Optimisation is part of %s. Clearyvo Pro has it too, together with the Pro features of every checker. Your edition is shown below.', 'clearyvo-media-cleanup'), $prod);
+            echo '<p>' . esc_html($intro) . '</p>';
+        }
         echo '<ul class="wpmc-ticks">';
         foreach ($items as $f => $text) echo '<li><strong>' . esc_html($l[$f]) . '</strong> ' . esc_html($text) . '</li>';
         WPSiteChecker_Family::out('</ul><p class="wpmc-small">' . esc_html(sprintf(/* translators: %s: value */ __('Your edition: %s.', 'clearyvo-media-cleanup'), WPMC_Edition::name())) . ' ' . WPMC_Edition::lock_note('compress') . '</p></div>');

@@ -219,5 +219,14 @@
     quarantine: quarantine, qStatus: qStatus, lockButtons: lockButtons, boxes: boxes, updateCount: updateCount,
     isBusy: function () { return busy; }, setBusy: function (v) { busy = !!v; }
   };
+  // "Hide for 30 days" on the Pro banner: hidden at once, remembered on the server for this user.
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('.wpmc-promo-x') : null;
+    if (!b) return;
+    var box = b.closest('.wpmc-promo-box');
+    if (box) box.style.display = 'none';
+    post('wpmc_promo_hide').catch(function () {});
+  });
+
   updateCount();
 })();
