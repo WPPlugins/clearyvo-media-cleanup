@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name:       Clearyvo Media Cleanup – Duplicate & Unused Images
- * Description:       Finds duplicate, unused and oversized images, leftover sizes and backup copies, and moves the ones the site does not need to a restorable quarantine. Clearyvo Pro adds WebP, AVIF and compression.
- * Version:           1.21.9
+ * Plugin Name:       Clearyvo Media Cleanup – Delete Unused Images & Find Duplicates
+ * Description:       Finds duplicate, unused and oversized images, leftover sizes and backup copies, and moves the ones the site does not need to a restorable quarantine. The separate Media Cleanup Pro add-on adds WebP, AVIF and compression.
+ * Version:           1.23.1
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Clearyvo
@@ -15,7 +15,16 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/family/loader.php';
-require_once __DIR__ . '/includes/bootstrap.php';
+// Family 3.0: register this copy of the checker. Nothing is loaded here: on plugins_loaded the newest installed copy
+// (this plugin's, or Site Toolkit's) starts, once. See family/class-family-copies.php.
+$GLOBALS['wpsitechecker_copies']['media'][] = array(
+	'version' => '1.23.1',
+	'dir'     => __DIR__,
+	'main'    => __FILE__,
+	'in_core' => false,
+	'boot'    => 'wpmc_boot',
+	'files'   => array( 'includes/bootstrap.php' ),
+);
 
 /*
  * Start once all plugins are loaded. When the Site Toolkit plugin is active with this checker switched on, it has
@@ -24,18 +33,18 @@ require_once __DIR__ . '/includes/bootstrap.php';
 add_action(
 	'plugins_loaded',
 	function () {
-		wpmc_boot( ...wpsitechecker_boot_args( 'wpmc_boot', __FILE__, false ) );
+		wpsitechecker_boot_copy( 'media', __FILE__ );
 		// An older copy of the checker may own the code and not know this constant: only Site Toolkit sets it.
 		if ( defined( 'WPMC_IN_CORE' ) && WPMC_IN_CORE ) {
 			$GLOBALS['wpsitechecker_idle'][] = 'Media Cleanup';
 			if ( ! has_action( 'admin_notices', 'wpsitechecker_idle_notice' ) ) {
 				add_action( 'admin_notices', 'wpsitechecker_idle_notice' );
 			}
-		} elseif ( ( is_admin() || wp_doing_cron() ) && '1.21.9' !== get_option( 'mediachecker_setup_version' ) ) {
+		} elseif ( ( is_admin() || wp_doing_cron() ) && '1.23.1' !== get_option( 'mediachecker_setup_version' ) ) {
 			// The set-up of activation, once per site and version: WordPress runs no activation on updates, and a
 			// network activation only on the main site of a multisite.
 			wpmc_activate();
-			update_option( 'mediachecker_setup_version', '1.21.9', true );
+			update_option( 'mediachecker_setup_version', '1.23.1', true );
 		}
 	},
 	5
@@ -62,7 +71,7 @@ register_activation_hook(
 		if ( function_exists( 'wpsitechecker_family_boot' ) ) {
 			wpsitechecker_family_boot();
 		}
-		wpmc_boot( ...wpsitechecker_boot_args( 'wpmc_boot', __FILE__, false ) );
+		wpsitechecker_boot_copy( 'media', __FILE__ );
 		wpmc_activate();
 		// The same checker under its name before the rename (mediachecker, wp-mediachecker) runs the same code: switch it off.
 		foreach ( array( 'mediachecker', 'wp-mediachecker' ) as $old ) {
@@ -76,10 +85,10 @@ register_activation_hook(
 register_deactivation_hook(
 	__FILE__,
 	function () {
-		if ( ( defined( 'WPMC_IN_CORE' ) && WPMC_IN_CORE ) || ( class_exists( 'CVSC_Modules', false ) && method_exists( 'CVSC_Modules', 'enabled' ) && in_array( 'media', (array) CVSC_Modules::enabled(), true ) ) ) {
+		if ( method_exists( 'WPSiteChecker_Family', 'other_provider_active' ) ? WPSiteChecker_Family::other_provider_active( 'media', __FILE__ ) : ( ( defined( 'WPMC_IN_CORE' ) && WPMC_IN_CORE ) || ( class_exists( 'CVSC_Modules', false ) && method_exists( 'CVSC_Modules', 'enabled' ) && in_array( 'media', (array) CVSC_Modules::enabled(), true ) ) ) ) {
 			return; // Site Toolkit keeps running this checker: nothing to clean up.
 		}
-		wpmc_boot( ...wpsitechecker_boot_args( 'wpmc_boot', __FILE__, false ) );
+		wpsitechecker_boot_copy( 'media', __FILE__ );
 		wpmc_deactivate();
 	}
 );

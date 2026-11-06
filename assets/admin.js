@@ -40,11 +40,11 @@
 
   // ---- scan -----------------------------------------------------------------------
   var busy = false;
-  function setStatus(t) { var s = $('#wpmc-status'); if (s) s.textContent = t; }
-  function setBar(p) {
-    var b = $('#wpmc-bar'); if (!b) return;
-    b.style.display = 'block'; b.firstElementChild.style.width = p + '%';
-  }
+  // Status line and progress bar of the "Scan images" action bar (family UI kit).
+  var UI = window.WPSiteCheckerUI || null;
+  var bar = UI ? UI.progress('wpmc-progress') : null;
+  function setStatus(t) { if (UI) UI.status('wpmc-status', t); else { var s = $('#wpmc-status'); if (s) s.textContent = t; } }
+  function setBar(p) { if (bar) bar.update(Number(p) || 0, 100, ''); }
   async function step() {
     var err;
     for (var i = 0; i < 5; i++) {
@@ -67,7 +67,7 @@
         setStatus(r.message); setBar(r.pct);
         if (r.wait) await sleep(3000);   // another step still holds the lock: do not hammer the server
       } while (!r.done);
-      setStatus(T.finished);
+      setStatus(T.finished); if (bar) bar.finish('');
       setTimeout(function () { location.reload(); }, 600);
     } catch (e) {
       setStatus(f(T.error, e.message));
@@ -213,20 +213,25 @@
     else if (a === 'purge') { simple('wpmc_q_purge'); }
   });
 
+  // Preview links of Clearyvo Pro wrap an image without text: give them a name for screen readers.
+  $$('a > img.wpmc-thumb, a > img.wpmc-prev').forEach(function (img) {
+    var a = img.parentNode; if (img.getAttribute('alt') || a.getAttribute('aria-label')) return;
+    a.setAttribute('aria-label', T.openFull || 'Open in full size');
+  });
+
+  // Tables printed by Clearyvo Pro (heaviest images, reports): scroll inside their own box on phones, like the kit's tables.
+  $$('table.wpmc-table:not(.cvf-table)').forEach(function (t) {
+    if (t.parentNode.classList.contains('cvf-table-scroll')) return;
+    var box = document.createElement('div'); box.className = 'cvf-table-scroll'; box.setAttribute('role', 'region'); box.tabIndex = 0;
+    var h = t.previousElementSibling; box.setAttribute('aria-label', h && /^H[23]$/.test(h.tagName) ? h.textContent : (T.table || 'Table'));
+    t.parentNode.insertBefore(box, t); box.appendChild(t); t.classList.add('cvf-table');
+  });
+
   // Helpers for add-ons that add their own screens and buttons (Clearyvo Pro).
   window.WPMCX = {
     $: $, $$: $$, T: T, f: f, fmt: fmt, sleep: sleep, post: post, postRetry: postRetry,
     quarantine: quarantine, qStatus: qStatus, lockButtons: lockButtons, boxes: boxes, updateCount: updateCount,
     isBusy: function () { return busy; }, setBusy: function (v) { busy = !!v; }
   };
-  // "Hide for 30 days" on the Pro banner: hidden at once, remembered on the server for this user.
-  document.addEventListener('click', function (e) {
-    var b = e.target && e.target.closest ? e.target.closest('.wpmc-promo-x') : null;
-    if (!b) return;
-    var box = b.closest('.wpmc-promo-box');
-    if (box) box.style.display = 'none';
-    post('wpmc_promo_hide').catch(function () {});
-  });
-
   updateCount();
 })();

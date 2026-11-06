@@ -339,7 +339,7 @@ final class WPMC_Quarantine {
             $all = [];
             if ($cat !== '') {
                 // A whole list in one go: Clearyvo Pro supplies the selected rows. Without it, files are moved as ticked on the page (ids).
-                if (!class_exists('WPMC_Bulk', false)) throw new Exception(esc_html__('Moving a whole list at once comes with Clearyvo Pro. Tick the files on the page instead.', 'clearyvo-media-cleanup'));
+                if (!class_exists('WPMC_Bulk', false)) throw new Exception(esc_html(sprintf(/* translators: %s: name of a Pro package */ __('Moving a whole list at once comes with %s. Tick the files on the page instead.', 'clearyvo-media-cleanup'), WPMC_Edition::pro_product())));
                 $rows = WPMC_Bulk::rows($cat, $cursor, self::BATCH);
             } else {
                 $ids = array_slice(self::ids_param(isset($_POST['ids']) ? sanitize_text_field(wp_unslash($_POST['ids'])) : ''), 0, self::BATCH);

@@ -1,0 +1,41 @@
+/* Clearyvo hubs (family 3.5: Site Toolkit, Store Toolkit): the contents of their own cells and panels (everything else is the family UI kit). */
+.cvsc-hub-name { display: flex; gap: 10px; align-items: center; }
+.cvsc-hub-name img { flex: none; }
+.cvsc-hub-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.cvsc-hub-msg { display: block; font-size: 12px; color: #50575e; }
+.cvsc-hub-msg:empty { display: none; }
+.cvsc-hub-table td { vertical-align: middle; }
+.cvsc-hub-table .column-details { color: #50575e; }
+.cvsc-hub-table .column-item { inline-size: 230px; }
+.cvsc-hub-table .column-actions { text-align: end; inline-size: 170px; }
+.cvsc-hub-group { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
+.cvsc-hub-group .button { text-transform: none; letter-spacing: normal; font-weight: 400; }
+.cvsc-hub-pro { margin-block-start: 4px; font-size: 12px; }
+.cvsc-hub-pro summary { cursor: pointer; color: #7a5700; }
+.cvsc-hub-pro ul { margin-block: 4px 0; margin-inline: 18px 0; list-style: disc; }
+.cvsc-hub-picks { margin: 10px 0 14px; padding: 0; list-style: none; display: grid; align-items: start; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 6px 18px; }
+.cvsc-hub-picks li { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: flex-start; }
+.cvsc-hub-picks .cvsc-hub-msg { flex-basis: 100%; padding-inline-start: 26px; }
+.cvsc-hub-picks label { display: flex; gap: 8px; align-items: flex-start; flex: 1 1 200px; min-inline-size: 0; }
+.cvsc-hub-picks input { margin-block-start: 3px; }
+.cvsc-hub-pick__text { display: flex; flex-direction: column; min-inline-size: 0; flex: 1 1 200px; }
+.cvsc-hub-pick__name { display: inline-flex; gap: 6px; align-items: center; }
+.cvsc-hub-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block: 8px 4px; }
+.cvsc-hub-buttons .cvf-inline-form { margin: 0; }
+.cvsc-hub-status:empty { display: none; }
+.cvsc-hub-status { margin: 6px 0; }
+.cvsc-hub-cards { margin: 12px 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.cvsc-hub-card { position: relative; overflow: hidden; margin: 0; display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 12px; padding-inline-start: 16px; }
+.cvsc-hub-card__accent { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 4px; background: #2271b1; }
+.cvsc-hub-card img { flex: none; }
+.cvsc-hub-card__body { min-inline-size: 0; flex: 1; }
+.cvsc-hub-card h3 { margin: 0 0 4px; font-size: 14px; }
+.cvsc-hub-card p { margin: 0 0 8px; color: #50575e; font-size: 12px; }
+.cvsc-hub-card__foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cvsc-hub-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 12px 0; }
+.cvsc-hub-line > span:first-of-type { flex: 1 1 240px; min-inline-size: 0; }
+.cvsc-hub-line .cvsc-hub-msg { flex-basis: 100%; }
+@media (max-width: 782px) {
+	.cvsc-hub-table .column-item, .cvsc-hub-table .column-actions { inline-size: auto; }
+	.cvsc-hub-actions { justify-content: flex-start; }
+}

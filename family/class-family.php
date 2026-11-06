@@ -3,7 +3,8 @@ if (!defined('ABSPATH')) exit;
 
 /**
  * Clearyvo family framework 2.0: one "Site Toolkit" menu, one Site health dashboard, one catalog of every checker
- * (names, logos, groups, what is Free and what is Pro) and, with Clearyvo Pro, one license for everything.
+ * (names, logos, groups, what is Free and what is Pro). Each paid plugin (Clearyvo Pro, Media Cleanup Pro, Clearyvo SEO Pro)
+ * has its own license (family 3.4.5).
  *
  * The newest copy of this folder is loaded once (see loader.php). Plugins join with filters:
  *   wpsitechecker_tools    — [id => ['url' => 'admin.php?page=slug', 'version', 'edition', 'hidden' => bool]]
@@ -11,23 +12,217 @@ if (!defined('ABSPATH')) exit;
  *   wpsitechecker_health   — rows for the Site health dial (see health_rows()).
  * The API of the 1.x copies (add_page, title, promo, hint, logo, icon, health_panel, catalog ids) is kept, so older
  * checker plugins next to newer ones keep working.
+ *
+ * Family 3.0 adds (see the class-family-*.php files): version picking of checker CODE (copies registry), grouped
+ * menu with tabs, the "Fix these first" list, garbage-safe health data, site-score opt-out, WooCommerce requirement,
+ * modules that start switched off, atomic locks, the uninstall helper and an English-only filter whose domain list
+ * comes from the newest copy.
+ *
+ * Family 3.1 adds the UI kit (class-family-ui.php, assets/ui.css + ui.js): one look and behaviour for every checker.
+ *
+ * Family 3.4 adds the hub (Site Toolkit 1.0: menu, Site health, Modules and the installer, no checker code; constant
+ * CVSC_HUB_VERSION) and the providers registry ($GLOBALS['wpsitechecker_providers']: bundles such as Clearyvo Pro
+ * that ship the code and data of several checkers). See docs/FAMILY-UI-API.md → "Providers".
+ *
+ * Family 3.4.4 adds the WordPress.org review request (class-family-review.php, docs/REVIEW-REQUEST.md).
+ *
+ * Family 3.5.0 supports more than one hub (docs/WOO-TOOLKIT.md): every catalog entry belongs to a hub ('site' – the
+ * Site Toolkit menu and Site health – or 'woo' – the Store Toolkit menu and Store health, for WooCommerce), taken from
+ * the entry's 'hub' key or its group (groups_hub()). Menus, scores, "Fix these first", flyouts, Find a checker and the
+ * installers list only the entries of their own hub. The installer engine shared by the hubs is in
+ * class-family-hub.php (WPSiteChecker_Family_Hub).
  */
 final class WPSiteChecker_Family {
     const SLUG = 'wpsitechecker';
-    const VERSION = '2.3.1';
+    const VERSION = '3.6.0';
     const SITE = 'https://wp-sitechecker.com/';
     const LEGACY_SLUG = 'wp-sitechecker';   // menu slug of Site Toolkit 0.1–0.6 and of the first separate checkers
 
     static function init() {
+        foreach (['copies', 'lock', 'menu', 'health', 'ui', 'review', 'hub'] as $f) require_once __DIR__ . '/class-family-' . $f . '.php';
+        WPSiteChecker_UI::maybe_alias();   // family 3.1: Clearyvo_UI for ported Core-style code, only when it clashes with nothing
+        // English only: the newest copy's domain list (the loader's function is defined by whichever copy came first).
+        remove_filter('override_load_textdomain', 'wpsitechecker_english_only', 10);
+        add_filter('override_load_textdomain', [__CLASS__, 'english_only'], 10, 2);
+        WPSiteChecker_Family_Menu::init();
+        WPSiteChecker_Family_Review::init();   // family 3.4.4: the WordPress.org review request (one checker at a time)
+        add_action('admin_notices', [__CLASS__, 'outdated_notice']);
+        add_action('network_admin_notices', [__CLASS__, 'outdated_notice']);
+        // Checkers that a separate plugin provides start now (priority 0), the newest copy of each.
+        WPSiteChecker_Family_Copies::boot_separate();
         foreach (['admin_menu', 'network_admin_menu'] as $h) {
             add_action($h, [__CLASS__, 'legacy_parent'], 4);
             add_action($h, [__CLASS__, 'menu'], 9);
             add_action($h, [__CLASS__, 'order'], 99);
         }
-        add_action('admin_enqueue_scripts', [__CLASS__, 'button_style']);
-        add_action('wp_admin_page_not_found', [__CLASS__, 'legacy_redirect']);   // WordPress 7.2+
-        add_action('admin_page_access_denied', [__CLASS__, 'legacy_redirect']);
+        add_action('admin_enqueue_scripts', [__CLASS__, 'button_style'], 5);   // before the checkers' own scripts, which depend on wpsitechecker-ui
+        // Priority 20: a checker that maps an old address to one of its views (SSL Checker's Renewal Checker tabs,
+        // Content Checker's Leftovers) redirects at 10; every other old address is handled here.
+        add_action('wp_admin_page_not_found', [__CLASS__, 'legacy_redirect'], 20);   // WordPress 7.2+
+        add_action('admin_page_access_denied', [__CLASS__, 'legacy_redirect'], 20);
+        add_action('admin_notices', [__CLASS__, 'moved_notice']);
+        add_filter('removable_query_args', [__CLASS__, 'removable_args']);
         add_action('rest_api_init', [__CLASS__, 'rest_routes']);
+        // "Hide for 30 days" on the Pro box / Pro banner (per user, per checker): AJAX from ui.js, form post without JS.
+        add_action('wp_ajax_wpsitechecker_pro_hide', [__CLASS__, 'pro_hide']);
+        add_action('admin_post_wpsitechecker_pro_hide', [__CLASS__, 'pro_hide']);
+        if (function_exists('wp_register_ability')) {   // WordPress 6.9+
+            add_action('wp_abilities_api_categories_init', [__CLASS__, 'ability_category']);
+            add_action('wp_abilities_api_init', [__CLASS__, 'abilities']);
+        }
+    }
+
+    // ---- family 3.0: checker copies ------------------------------------------------------------------------
+
+    /** Start a checker (module id: media, ssl, seo...): the newest registered copy, once. */
+    static function boot_copy($id) { return WPSiteChecker_Family_Copies::boot($id); }
+
+    /** Is the checker's code running (any copy)? */
+    static function copy_running($id) { return WPSiteChecker_Family_Copies::running($id); }
+
+    /** The running copy of a checker: ['version', 'main', 'in_core', 'legacy'] or null. */
+    static function running_copy($id) { return WPSiteChecker_Family_Copies::booted($id); }
+
+    /** Another active plugin provides checker $id and wants it running (decides clean-up on deactivation). */
+    static function other_provider_active($id, $own_file = '') { return WPSiteChecker_Family_Copies::other_provider_active($id, $own_file); }
+
+    /** Run $cleanup at shutdown when no other active plugin provides checker $id (bulk-deactivation safe). */
+    static function cleanup_later($id, $own_file, $cleanup) { WPSiteChecker_Family_Copies::cleanup_later($id, $own_file, $cleanup); }
+
+    /** Catalog id of a module id, or ''. */
+    static function id_of($module) { return self::id_of_module($module); }
+
+    /**
+     * "Update X": a separate plugin of family 2.x runs its older copy of a checker although a newer copy is installed.
+     * Shown on the Plugins screen, Site health and the checker's own page.
+     */
+    static function outdated_notice() {
+        if (!current_user_can('activate_plugins')) return;
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+        $page   = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+        $is_plugins = $screen && in_array($screen->id, ['plugins', 'plugins-network'], true);
+        $here = $is_plugins || in_array($page, [self::SLUG, 'wp-sitechecker-modules'], true);
+        $link = $is_plugins ? '' : ' <a href="' . esc_url(self_admin_url('plugins.php')) . '">' . esc_html__('Plugins', 'clearyvo-media-cleanup') . '</a>';
+        // 1. Separate plugins of family 2.x that keep an older copy of a checker to themselves: one notice for all.
+        $items = []; $where = '';
+        foreach (WPSiteChecker_Family_Copies::outdated() as $mod => $x) {
+            $id = self::id_of_module($mod); $c = self::catalog()[$id] ?? ['name' => $mod, 'page' => ''];
+            if (!$here && $page !== ($c['page'] ?? '')) continue;
+            $name = (string) ($c['plugin'] ?? $c['name']);
+            // Family 3.4.3: a separate plugin under an earlier name (Clearyvo Plugin Health → Vulnerability Checker) is named as installed.
+            if (empty($x['running']['in_core']) && !empty($x['running']['name'])) $name = preg_replace('/\s+[–-]\s.*$/u', '', (string) $x['running']['name']);
+            $renamed = empty($x['running']['in_core']) && empty($x['newer']['in_core']) && !empty($c['folder'])
+                && basename((string) $x['running']['dir']) !== $c['folder'] && basename(dirname((string) $x['newer']['main'])) === $c['folder']
+                && in_array(basename((string) $x['running']['dir']), (array) ($c['alt'] ?? []), true);
+            $items[] = '<li>' . esc_html($renamed
+                /* translators: 1: earlier plugin name, 2: its version, 3: new plugin name, 4: its version */
+                ? sprintf(__('%1$s %2$s: renamed to %3$s %4$s, which replaces it. Deactivate and delete %1$s.', 'clearyvo-media-cleanup'), $name, $x['running']['version'], (string) ($c['plugin'] ?? $c['name']), $x['newer']['version'])
+                /* translators: 1: plugin name, 2: its version, 3: newer version */
+                : sprintf(__('%1$s %2$s (newer copy: %3$s)', 'clearyvo-media-cleanup'), $name, $x['running']['version'], $x['newer']['version'])) . '</li>';
+            $where = $x['newer']['in_core'] ? (self::core_active() ? trim(self::host()['name'] . ' ' . self::host()['version']) : 'Clearyvo Pro') : preg_replace('/\s+[–-]\s.*$/u', '', (string) get_file_data($x['newer']['main'], ['n' => 'Plugin Name'])['n']);   // 3.4.3: without the " – keywords" part
+        }
+        if ($items) {
+            /* translators: %s: plugin that has the newer copies */
+            self::out('<div class="notice notice-warning"><p><strong>' . esc_html(_n('Update this Clearyvo plugin:', 'Update these Clearyvo plugins:', count($items), 'clearyvo-media-cleanup')) . '</strong></p><ul style="list-style:disc;margin-left:20px">' . implode('', $items) . '</ul><p>' . esc_html(sprintf(__('They keep their own older copy of a checker, so the newer copy in %s cannot run. Update them, or deactivate them: settings and results are shared and nothing is lost.', 'clearyvo-media-cleanup'), $where)) . $link . '</p></div>');
+        }
+        // 2. Site Toolkit before 0.14 next to separate plugins of family 3.0: their newer copies run, but its own notice
+        //    calls them "older separate checkers". The Toolkit is the plugin to update.
+        if ($here && self::core_active() && version_compare(CVSC_VERSION, '0.14.0', '<')) {
+            $newer = 0;
+            foreach (WPSiteChecker_Family_Copies::ids() as $mod) { $b = WPSiteChecker_Family_Copies::booted($mod); if ($b && empty($b['legacy']) && empty($b['in_core'])) $newer++; }
+            if ($newer) {
+                /* translators: %s: installed Site Toolkit version */
+                self::out('<div class="notice notice-warning"><p><strong>' . esc_html(sprintf(__('Update Site Toolkit (%s).', 'clearyvo-media-cleanup'), CVSC_VERSION)) . '</strong> ' . esc_html(__('Your separate Clearyvo plugins are newer: they run the newest copy of their checkers. This Site Toolkit version does not know that yet and lists them as "older separate checkers" - ignore that notice, or update Site Toolkit to 0.14.0 or later.', 'clearyvo-media-cleanup')) . $link . '</p></div>');
+            }
+        }
+    }
+
+    // ---- family 3.0: English only ---------------------------------------------------------------------------
+
+    /**
+     * Text domains of the family: every catalog folder and earlier folder name, and the planned plugins. A plugin that
+     * is not in the newest copy's list can add itself with the filter wpsitechecker_english_only_domains.
+     */
+    static function english_domains() {
+        static $d = null;
+        if ($d !== null) return $d;
+        $d = ['clearyvo-site-toolkit', 'clearyvo-pro', 'clearyvo-site-toolkit-pro', 'clearyvo-media-cleanup-pro', 'clearyvo-seo-pro', 'clearyvo-image-alt-seo-pro',
+            // New tools (Core 0.2.x builds and the family versions).
+            'clearyvo-accessibility-checker', 'clearyvo-carbon-checker', 'clearyvo-email-checker', 'clearyvo-omnibus-price-history', 'clearyvo-site-handbook',
+            'clearyvo-content-decay-checker', 'clearyvo-embed-checker', 'clearyvo-renewal-checker', 'clearyvo-core', 'clearyvo-module-textdomain',
+            // Planned separate plugins of today's Site Toolkit-only checkers (owner decision 2026-11-02: every module gets one).
+            'clearyvo-video-checker', 'clearyvo-font-checker', 'clearyvo-security-checker', 'clearyvo-indexing-checker', 'clearyvo-schema-checker',
+            'clearyvo-content-checker', 'clearyvo-translation-checker', 'clearyvo-hosting-checker', 'clearyvo-error-log',
+            // Family 3.5: the second hub (WooCommerce checkers); clearyvo-woo-toolkit was its working name.
+            'clearyvo-store-toolkit', 'clearyvo-woo-toolkit',
+            // Family 3.6: the WooCommerce plugins and their first names (productchecker, feedchecker, clearyvo-woo-pro).
+            'clearyvo-product-checker', 'clearyvo-feed-checker', 'clearyvo-store-speed-test-for-woocommerce', 'clearyvo-store-pro', 'productchecker', 'feedchecker', 'clearyvo-woo-pro',
+            // Earlier names.
+            'sitechecker', 'sitechecker-pro', 'wp-sitechecker', 'wp-sitechecker-pro', 'wpsitechecker', 'wp-woochecker', 'wp-woochecker-free', 'wp-imagesizechecker',
+            'wp-seochecker-free', 'wp-seochecker-pro', 'image-alt-seo-checker', 'wp-image-alt-seo-checker', 'clearyvo-image-alt-seo'];
+        foreach (self::catalog() as $c) {
+            foreach ((array) ($c['merged'] ?? []) as $m) if (is_string($m)) $d[] = $m;
+            if (!empty($c['folder'])) $d[] = (string) $c['folder'];
+            foreach ((array) ($c['alt'] ?? []) as $a) if (is_string($a)) $d[] = $a;
+        }
+        $d = array_values(array_unique(array_filter((array) apply_filters('wpsitechecker_english_only_domains', $d), 'is_string')));
+        return $d;
+    }
+
+    /** override_load_textdomain: the family's interface is English only (return false from wpsitechecker_english_only to allow translations). */
+    static function english_only($override, $domain) {
+        return (is_string($domain) && in_array($domain, self::english_domains(), true) && apply_filters('wpsitechecker_english_only', true)) ? true : $override;
+    }
+
+    // ---- Abilities API (WordPress 6.9+): read-only, for AI assistants (MCP Adapter) and automation ------------
+
+    /** One category for every Clearyvo checker; each checker registers its own abilities in it. */
+    static function ability_category() {
+        if (!function_exists('wp_register_ability_category')) return;   // WordPress 6.9+ (also tells Plugin Check the call is guarded)
+        if (function_exists('wp_has_ability_category') && wp_has_ability_category('clearyvo')) return;
+        wp_register_ability_category('clearyvo', [
+            'label'       => 'Clearyvo Site Toolkit',
+            'description' => 'Read-only site audits by the Clearyvo checkers: media, SEO, links, database, speed and more.',
+        ]);
+    }
+
+    static function abilities() {
+        if (function_exists('wp_has_ability') && wp_has_ability('clearyvo/site-health')) return;
+        $int_or_null = ['type' => ['integer', 'null']];
+        wp_register_ability('clearyvo/site-health', [
+            'label'       => 'Clearyvo: site health',
+            'description' => 'The Clearyvo Site health score (0-100) and one row per Clearyvo checker: whether it is active, its own score, '
+                . 'its headline finding, what to do next and when it last checked the site; plus pending updates and HTTPS. '
+                . 'Use it first for a site overview, then the checker-specific clearyvo/* abilities for details. Read-only.',
+            'category'    => 'clearyvo',
+            'input_schema'  => ['type' => 'object', 'properties' => ['issue_limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'default' => 25]], 'additionalProperties' => false, 'default' => []],
+            'output_schema' => [
+                'type' => 'object',
+                'properties' => [
+                    'site'    => ['type' => 'string'],
+                    'score'   => $int_or_null,
+                    'checked' => ['type' => 'integer'],
+                    'rows'    => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
+                        'id' => ['type' => 'string'], 'name' => ['type' => 'string'], 'state' => ['type' => 'string'],
+                        'score' => $int_or_null, 'headline' => ['type' => 'string'], 'todo' => ['type' => 'string'],
+                        'checked' => ['type' => ['string', 'null']], 'url' => ['type' => 'string'],
+                    ]]],
+                    'not_installed' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'updates' => ['type' => 'object'],
+                    'https'   => ['type' => 'boolean'],
+                    'admin'   => ['type' => 'string'],
+                    'issues'  => ['type' => 'array', 'items' => ['type' => 'object']],
+                    'totals'  => ['type' => 'object'],
+                ],
+            ],
+            'permission_callback' => function () { return current_user_can('manage_options'); },
+            'execute_callback'    => [__CLASS__, 'ability_site_health'],
+            'meta' => [
+                'annotations'  => ['readonly' => true, 'destructive' => false, 'idempotent' => true],
+                'show_in_rest' => true,
+                'mcp'          => ['public' => true],
+            ],
+        ]);
     }
 
     // ---- read-only REST API for the Clearyvo Site Inspector Mac app ------------------------------------------
@@ -51,6 +246,8 @@ final class WPSiteChecker_Family {
             if (!empty($c['retired']) || !in_array($id, self::active_ids(), true)) continue;
             $v = (string) (self::tools()[$id]['version'] ?? '');
             if ($id === 'sitechecker' && defined('CVSC_VERSION')) $v = CVSC_VERSION;
+            if ($id === 'sitechecker' && defined('CVSC_HUB_VERSION')) $v = CVSC_HUB_VERSION;
+            if ($id === 'storetoolkit' && defined('WPSITECHECKER_STORE_HUB_VERSION')) $v = WPSITECHECKER_STORE_HUB_VERSION;
             $tools[] = ['id' => $id, 'name' => (string) $c['name'], 'version' => $v];
         }
         return rest_ensure_response([
@@ -68,19 +265,30 @@ final class WPSiteChecker_Family {
 
     /** The Site health dial as data: the overall score and one row per active checker. */
     static function rest_summary() {
+        return rest_ensure_response(self::summary_data());
+    }
+
+    /** Data of the Site health dial: used by the REST route and by the clearyvo/site-health ability. */
+    static function summary_data($issue_limit = 25) {
         if (!function_exists('get_plugins')) require_once ABSPATH . 'wp-admin/includes/plugin.php';
         $got = self::health_rows(); $cat = self::checkers(); $by = self::plugin_files(); $tools = self::tools();
-        $rows = []; $scores = [];
+        $rows = []; $scores = []; $store = [];
+        $reporting = [];
         foreach ($cat as $id => $c) {
+            if (!WPSiteChecker_Family_Health::requirements_met($id)) continue;
             list($st) = self::state($id, $by);
             $r = $got[$id] ?? [];
-            $score = isset($r['score']) && $r['score'] !== null ? max(0, min(100, (int) $r['score'])) : null;
-            if ($st === 'on' && $score !== null) $scores[] = $score;
+            $score = $r['score'] ?? null;
+            $in = WPSiteChecker_Family_Health::in_site_score($id, $r);
+            $hub = self::hub_of($id);   // family 3.5: 'score' is the Site health dial, 'store' the Store health dial
+            if ($st === 'on' && $score !== null && $in) { if ($hub === 'woo') $store[] = $score; else $scores[] = $score; }
             $u = !empty($r['url']) ? $r['url'] : (!empty($tools[$id]['url']) ? $tools[$id]['url'] : 'admin.php?page=' . $c['page']);
+            if ($st === 'on' && isset($got[$id]) && $hub === 'site') $reporting[$id] = $r + ['admin_url' => admin_url($u)];
             $rows[] = [
                 'id'       => $id,
                 'name'     => (string) $c['name'],
                 'group'    => (string) $c['group'],
+                'hub'      => $hub,
                 'state'    => $st,                              // on | off | installed | missing
                 'reports'  => isset($got[$id]),
                 'score'    => $score,
@@ -89,12 +297,14 @@ final class WPSiteChecker_Family {
                 'checked'  => !empty($r['ts']) ? gmdate('c', (int) $r['ts']) : null,
                 'url'      => $st === 'on' ? admin_url($u) : '',
                 'pro'      => !empty($c['pro']) && is_array($c['pro']) ? array_values($c['pro']) : [],
+                'site_score' => $in,
             ];
         }
+        $issues = WPSiteChecker_Family_Health::issues($reporting, $issue_limit);
         if (!function_exists('wp_get_update_data')) require_once ABSPATH . 'wp-admin/includes/update.php';
         $upd = function_exists('wp_get_update_data') ? wp_get_update_data() : ['counts' => []];
-        $groups = []; foreach (self::groups() as $g => $n) $groups[] = ['id' => $g, 'name' => $n];
-        return rest_ensure_response([
+        $groups = []; foreach (self::groups() as $g => $n) $groups[] = ['id' => $g, 'name' => $n, 'hub' => self::hub_of_group($g)];
+        return [
             'api'     => 1,
             'site'    => home_url('/'),
             'score'   => $scores ? (int) round(array_sum($scores) / count($scores)) : null,
@@ -108,15 +318,37 @@ final class WPSiteChecker_Family {
             ],
             'https'   => 0 === strpos(home_url('/'), 'https://'),
             'admin'   => admin_url('admin.php?page=' . self::SLUG),
-        ]);
+            'issues'  => $issues,                                                   // family 3.0 (additive)
+            'totals'  => WPSiteChecker_Family_Health::totals($reporting, $issues),
+            // Family 3.5 (additive): the Store health dial of the WooCommerce checkers (Store Toolkit).
+            'store'   => ['score' => $store ? (int) round(array_sum($store) / count($store)) : null, 'checked' => count($store), 'admin' => admin_url('admin.php?page=' . self::STORE_SLUG)],
+        ];
+    }
+
+    /** The Site health data, shortened for an AI assistant: rows of the installed checkers only, the rest by name. */
+    static function ability_site_health($input = []) {
+        $limit = is_array($input) && isset($input['issue_limit']) && is_numeric($input['issue_limit']) ? max(1, min(200, (int) $input['issue_limit'])) : 25;
+        $d = self::summary_data($limit);
+        $rows = []; $missing = [];
+        foreach ($d['rows'] as $r) {
+            if ($r['state'] === 'missing') { $missing[] = $r['name']; continue; }
+            unset($r['group'], $r['reports'], $r['pro']);
+            $rows[] = $r;
+        }
+        return [
+            'site' => $d['site'], 'score' => $d['score'], 'checked' => $d['checked'], 'rows' => $rows,
+            'not_installed' => $missing, 'updates' => $d['updates'], 'https' => $d['https'], 'admin' => $d['admin'],
+            'issues' => $d['issues'], 'totals' => $d['totals'],
+        ];
     }
 
     /** The family's stylesheet and script, on the screens of the family only (every slug has "checker" in it). */
     static function button_style() {
         $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks the stylesheet.
-        if ($page === '' || strpos($page, 'checker') === false) return;
+        if ($page === '' || (strpos($page, 'checker') === false && WPSiteChecker_Family_Menu::group_of_page($page) === '' && !in_array($page, self::pages(), true))) return;
         wp_enqueue_style('wpsitechecker-family', plugins_url('assets/family.css', __FILE__), [], self::VERSION);
         wp_enqueue_script('wpsitechecker-family', plugins_url('assets/family.js', __FILE__), [], self::VERSION, true);
+        WPSiteChecker_UI::enqueue();   // family 3.1: the UI kit, on every family page
     }
 
     static function shop_url() {
@@ -126,11 +358,41 @@ final class WPSiteChecker_Family {
 
     static function site_url($path = '') { return self::SITE . ltrim((string) $path, '/'); }
 
-    static function tools() { return (array) apply_filters('wpsitechecker_tools', []); }
-    static function products() { return (array) apply_filters('wpsitechecker_products', []); }
+    /** Tools that run: [id => ['url', 'version', ...]]. Garbage from the filter (non-array entries, odd keys) is dropped. */
+    static function tools() {
+        $out = [];
+        foreach ((array) apply_filters('wpsitechecker_tools', []) as $id => $t) {
+            if (!is_string($id) || $id === '' || !is_array($t)) continue;
+            foreach (['url', 'version', 'edition', 'name', 'menu', 'cap'] as $k) if (isset($t[$k]) && !is_scalar($t[$k])) unset($t[$k]);
+            $out[$id] = $t;
+        }
+        // Family 3.4: a checker whose code runs (copies registry) is a tool even when it never added itself to the filter
+        // (Speed Audit and Plugin Health did not; Site Toolkit up to 0.17 added every module it loaded, which hid that).
+        if (class_exists('WPSiteChecker_Family_Copies', false)) {
+            foreach (self::catalog() as $id => $c) {
+                if (isset($out[$id]) || empty($c['module']) || !empty($c['retired']) || !WPSiteChecker_Family_Copies::running($c['module'])) continue;
+                $b = WPSiteChecker_Family_Copies::booted($c['module']);
+                $out[$id] = ['url' => 'admin.php?page=' . $c['page'], 'version' => (string) ($b['version'] ?? '')];
+            }
+        }
+        return $out;
+    }
+
+    /** Paid add-ons: [slug => ['name', 'file', 'version', 'entitlement']], garbage dropped. */
+    static function products() {
+        $out = [];
+        foreach ((array) apply_filters('wpsitechecker_products', []) as $slug => $p) {
+            if (!is_string($slug) || $slug === '' || !is_array($p)) continue;
+            foreach (['name', 'file', 'version', 'entitlement'] as $k) $p[$k] = isset($p[$k]) && is_scalar($p[$k]) ? (string) $p[$k] : '';
+            $out[$slug] = $p;
+        }
+        return $out;
+    }
 
     /** Tools that have their own screen (a Pro add-on that lives inside another tool is 'hidden'). */
-    static function visible_tools() { return array_filter(self::tools(), function ($t) { return empty($t['hidden']); }); }
+    static function visible_tools($hub = null) {
+        return array_filter(self::tools(), function ($t, $id) use ($hub) { return empty($t['hidden']) && ($hub === null || self::hub_of($id) === $hub); }, ARRAY_FILTER_USE_BOTH);
+    }
 
     /** The Site Toolkit plugin (all checkers as switchable modules) is running. */
     // ---- English formats: the screens are English, so dates, spans, numbers and sizes are too (not the admin's locale) ----
@@ -174,9 +436,13 @@ final class WPSiteChecker_Family {
     static function fs() {
         static $fs = null;
         if ($fs === null) {
-            require_once ABSPATH . 'wp-admin/includes/file.php';
-            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
-            require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+            if (!class_exists('WP_Filesystem_Direct', false)) {
+                require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+                require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+            }
+            // WP_Filesystem() normally defines these; the direct class uses them when no mode is given.
+            if (!defined('FS_CHMOD_DIR')) define('FS_CHMOD_DIR', (fileperms(ABSPATH) & 0777) | 0755);
+            if (!defined('FS_CHMOD_FILE')) define('FS_CHMOD_FILE', (fileperms(ABSPATH . 'index.php') & 0777) | 0644);
             $fs = new WP_Filesystem_Direct(null);
         }
         return $fs;
@@ -212,6 +478,184 @@ final class WPSiteChecker_Family {
 
     static function core_active() { return defined('CVSC_VERSION') && class_exists('CVSC_Modules', false); }
 
+    /** Family 3.4: the Site Toolkit hub (1.0+: menu, Site health, Modules and one-click install; no checker code) is running. */
+    static function hub_active() { return defined('CVSC_HUB_VERSION'); }
+
+    // ---- family 3.5: more than one hub ----------------------------------------------------------------------
+
+    /** Top-level menu slug of the Store Toolkit hub (WooCommerce checkers) and of its Store health page. */
+    const STORE_SLUG = 'clearyvo-store-toolkit';
+
+    /** Family 3.5: the Store Toolkit hub (WooCommerce checkers: menu, Store health, Checkers, installer) is running. */
+    static function store_hub_active() { return defined('WPSITECHECKER_STORE_HUB_VERSION'); }
+
+    /**
+     * Family 3.5: the hubs. Each has a top-level menu (slug = its score page), a checkers/installer screen of its hub
+     * plugin ('modules'), a catalog entry ('id'), a menu label, a score label, a menu position, the capability of the
+     * menu and whether its hub plugin runs. Every catalog entry belongs to exactly one hub (hub_of()).
+     *
+     * @return array key => ['slug','modules','id','name','score','position','cap','running','requires']
+     */
+    static function hubs() {
+        $woo = class_exists('WooCommerce', false);
+        return [
+            'site' => ['slug' => self::SLUG, 'modules' => 'wp-sitechecker-modules', 'id' => 'sitechecker', 'name' => 'Site Toolkit', 'score' => 'Site health',
+                'position' => 80, 'cap' => is_network_admin() ? 'manage_network_options' : 'edit_posts', 'running' => self::hub_active(), 'requires' => []],
+            // Right after the WooCommerce menu (55.5). Shop managers see it; without WooCommerce (no manage_woocommerce
+            // capability) administrators still reach it and see what is missing.
+            'woo'  => ['slug' => self::STORE_SLUG, 'modules' => 'cvst-checkers', 'id' => 'storetoolkit', 'name' => 'Store Toolkit', 'score' => 'Store health',
+                'position' => '55.8', 'cap' => $woo ? 'manage_woocommerce' : 'manage_options', 'running' => self::store_hub_active(), 'requires' => ['woocommerce']],
+        ];
+    }
+
+    /** One hub (unknown keys: the site hub). */
+    static function hub($key) { $h = self::hubs(); return $h[$key] ?? $h['site']; }
+
+    /** Is the hub plugin of this hub running (Site Toolkit, Store Toolkit)? */
+    static function hub_running($key) { return (bool) self::hub($key)['running']; }
+
+    /** Groups that belong to another hub than the site hub (group => hub key). */
+    static function groups_hub() {
+        return ['woocommerce' => 'woo', 'woo-products' => 'woo', 'woo-speed' => 'woo', 'woo-cleanup' => 'woo'];
+    }
+
+    /** Hub of a group ('' and unknown groups: site). */
+    static function hub_of_group($g) { return self::groups_hub()[(string) $g] ?? 'site'; }
+
+    /** Hub of a catalog entry: its 'hub' key, else its group's hub, else 'site' (also for ids outside the catalog). */
+    static function hub_of($id) {
+        $c = self::catalog()[$id] ?? null;
+        if (!is_array($c)) return 'site';
+        if (!empty($c['hub']) && is_string($c['hub']) && isset(self::hubs()[$c['hub']])) return $c['hub'];
+        return self::hub_of_group($c['group'] ?? '');
+    }
+
+    /** Hub whose menu holds an admin page slug (the hubs' own pages and the catalog pages), or ''. */
+    static function hub_of_page($slug) {
+        foreach (self::hubs() as $k => $h) if ($slug === $h['slug'] || $slug === $h['modules']) return $k;
+        foreach (self::catalog() as $id => $c) {
+            if (!empty($c['retired'])) continue;
+            if (($c['page'] ?? '') === $slug || in_array($slug, (array) ($c['legacy_pages'] ?? []), true)) return self::hub_of($id);
+        }
+        return '';
+    }
+
+    /** Groups of one hub, in order. */
+    static function hub_groups($hub) {
+        $out = [];
+        foreach (self::groups() as $g => $n) if (self::hub_of_group($g) === $hub) $out[$g] = $n;
+        return $out;
+    }
+
+    /** Checkers of one hub (checkers(): no add-ons, no retired entries), in order. */
+    static function hub_checkers($hub) {
+        $out = [];
+        foreach (self::checkers() as $id => $c) if (self::hub_of($id) === $hub) $out[$id] = $c;
+        return $out;
+    }
+
+    /** Are the requirements of a hub met (the Store Toolkit needs WooCommerce)? */
+    static function hub_ready($hub) {
+        foreach ((array) self::hub($hub)['requires'] as $r) if ($r === 'woocommerce' && !class_exists('WooCommerce', false)) return false;
+        return true;
+    }
+
+    /** A bundle with checker modules runs (Site Toolkit up to 0.17, or a provider built from the bundle runtime such as Clearyvo Pro). */
+    static function bundle_active() { return self::core_active(); }
+
+    /**
+     * Family 3.4: providers – plugins that ship the code AND the data of several checkers (Clearyvo Pro, a bundle built
+     * with build.sh assemble_modules). Stable contract v1, registration through a global when the plugin file is included:
+     *
+     *   $GLOBALS['wpsitechecker_providers']['clearyvo-pro'] = array(
+     *       'name'       => 'Clearyvo Pro',
+     *       'file'       => __FILE__,                       // main plugin file
+     *       'version'    => '1.0.0',
+     *       'modules'    => array( 'media', 'ssl', ... ),   // module ids it ships (catalog 'module' values)
+     *       'manage_url' => 'admin.php?page=...',           // optional: where its checkers are switched on/off
+     *       'is_on'      => callable( $module ) : bool,     // optional: the checker is switched on in the provider
+     *       'set'        => callable( $module, $on ) : bool, // optional: switch it (the hub's Modules screen offers Turn on/off)
+     *   );
+     *
+     * Returns the entries of ACTIVE plugins only (an inactive plugin's file is never included), sanitised.
+     *
+     * @return array key => ['name','file','version','modules'=>string[],'manage_url','is_on'|null,'set'|null]
+     */
+    static function providers() {
+        $out = [];
+        $all = isset($GLOBALS['wpsitechecker_providers']) && is_array($GLOBALS['wpsitechecker_providers']) ? $GLOBALS['wpsitechecker_providers'] : [];
+        foreach ($all as $key => $p) {
+            if (!is_string($key) || $key === '' || !is_array($p) || empty($p['file']) || !is_string($p['file'])) continue;
+            $mods = [];
+            foreach ((array) ($p['modules'] ?? []) as $m) if (is_string($m) && $m !== '') $mods[] = sanitize_key($m);
+            $out[$key] = [
+                'name'       => is_scalar($p['name'] ?? null) ? (string) $p['name'] : $key,
+                'file'       => $p['file'],
+                'version'    => is_scalar($p['version'] ?? null) ? (string) $p['version'] : '',
+                'modules'    => array_values(array_unique($mods)),
+                'manage_url' => is_string($p['manage_url'] ?? null) ? $p['manage_url'] : '',
+                'is_on'      => isset($p['is_on']) && is_callable($p['is_on']) ? $p['is_on'] : null,
+                'set'        => isset($p['set']) && is_callable($p['set']) ? $p['set'] : null,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Family 3.4: the product that hosts the Site Toolkit menu, for display and contract checks. Filter wpsitechecker_host
+     * (Clearyvo Pro in host mode returns its own name and version). Keys: name, version (display), api (host contract
+     * level: the Site Toolkit version whose behaviour it provides, e.g. '0.17.0' for a bundle, '1.0.0' for the hub), kind
+     * (hub | bundle | ''). Use api, not CVSC_VERSION, for version checks in new code.
+     *
+     * @return array{name:string, version:string, api:string, kind:string}
+     */
+    static function host() {
+        $h = ['name' => '', 'version' => '', 'api' => '', 'kind' => ''];
+        if (self::hub_active()) $h = ['name' => 'Site Toolkit', 'version' => (string) CVSC_HUB_VERSION, 'api' => (string) CVSC_HUB_VERSION, 'kind' => 'hub'];
+        elseif (self::core_active()) $h = ['name' => 'Site Toolkit', 'version' => (string) CVSC_VERSION, 'api' => (string) CVSC_VERSION, 'kind' => 'bundle'];
+        $f = apply_filters('wpsitechecker_host', $h);
+        if (is_array($f)) foreach ($h as $k => $v) if (isset($f[$k]) && is_scalar($f[$k])) $h[$k] = (string) $f[$k];
+        return $h;
+    }
+
+    /**
+     * Family 3.4: admin pages that get the family styles and the UI kit: the hub's pages, every catalog page and old
+     * address, plus what products add through the filter wpsitechecker_pages (e.g. Clearyvo Pro's own screen).
+     *
+     * @return string[]
+     */
+    static function pages() {
+        $p = [self::SLUG, 'wp-sitechecker-modules', 'cvsc-hub-modules', self::STORE_SLUG, 'cvst-checkers'];
+        foreach (self::catalog() as $c) {
+            if (!empty($c['page'])) $p[] = (string) $c['page'];
+            foreach ((array) ($c['legacy_pages'] ?? []) as $l) if (is_string($l)) $p[] = $l;
+        }
+        return array_values(array_unique(array_filter((array) apply_filters('wpsitechecker_pages', $p), 'is_string')));
+    }
+
+    /**
+     * Family 3.4: send a Pro email of a checker (alerts, reminders, summaries) through one place, so Clearyvo Pro can log
+     * it without capturing wp_mail: fires do_action('wpsitechecker_pro_mail', $source, $to, $subject, $sent, $message).
+     *
+     * @param string          $source  Catalog id of the checker (ssl, video...) and optionally a kind: 'ssl/reminder'.
+     * @param string|string[] $to      Recipients.
+     * @param string          $subject Subject.
+     * @param string          $message Body.
+     * @param string|string[] $headers Headers.
+     * @return bool Sent.
+     */
+    static function pro_mail($source, $to, $subject, $message, $headers = '') {
+        $sent = (bool) wp_mail($to, $subject, $message, $headers);
+        do_action('wpsitechecker_pro_mail', (string) $source, $to, (string) $subject, $sent, (string) $message);
+        return $sent;
+    }
+
+    /** Key of the first active provider that ships checker module $module, or ''. */
+    static function provider_of($module) {
+        foreach (self::providers() as $key => $p) if (in_array($module, $p['modules'], true)) return $key;
+        return '';
+    }
+
     /** Clearyvo Pro is running (it unlocks every Pro feature of every checker). */
     static function pro_active() { return defined('SCPRO_VERSION') || isset(self::products()['clearyvo-pro']) || isset(self::products()['sitechecker-pro']) || isset(self::products()['wp-sitechecker-pro']); }
 
@@ -222,10 +666,92 @@ final class WPSiteChecker_Family {
     static function pro_full() { return (bool) apply_filters('wpsitechecker_pro_full', self::pro_active()); }
 
     /** The Pro package of a checker that is also sold on its own (id => name). */
-    static function pro_solo($id) { $m = ['mediachecker' => 'Media Cleanup Pro', 'seochecker' => 'Clearyvo SEO Pro']; return $m[$id] ?? ''; }
+    static function pro_solo($id) { $m = ['mediachecker' => 'Media Cleanup Pro', 'seochecker' => 'Clearyvo SEO Pro', 'storespeed' => 'Clearyvo Store Pro']; return $m[$id] ?? ''; }
 
-    /** The hub menu is shown with the Site Toolkit plugin, with two or more separate checkers, or when a Pro add-on needs its license. */
-    static function show() { return self::core_active() || count(self::visible_tools()) >= 2 || (bool) self::products(); }
+    /**
+     * The Pro product to name for a checker's Pro features: its own Pro add-on where one exists (Media Cleanup Pro,
+     * Clearyvo SEO Pro: Clearyvo Pro 2.x does not contain those features, so it is named only next to them), else
+     * Clearyvo Pro. Inside a Site Toolkit 0.x bundle (no Clearyvo Pro 2.x) it stays Clearyvo Pro, as before.
+     */
+    static function pro_offer($id) {
+        $solo = self::pro_solo($id);
+        if ($solo === '' || (self::core_active() && !defined('CVPRO_VERSION'))) return 'Clearyvo Pro';
+        return $solo;
+    }
+
+    /** User meta of "Hide for 30 days": [checker id => time until which its Pro box and Pro banner stay hidden]. */
+    const PRO_HIDE_META = 'wpsitechecker_pro_hidden';
+    const PRO_HIDE_DAYS = 30;
+
+    /** Capability needed to hide a checker's Pro box: the one of its page (catalog 'cap', default manage_options). */
+    private static function pro_hide_cap($id) {
+        if ($id === 'storehub') return 'manage_woocommerce';   // Store health (family 3.6)
+        $c = self::catalog()[$id] ?? null;
+        return is_array($c) && !empty($c['cap']) && is_string($c['cap']) ? $c['cap'] : 'manage_options';
+    }
+
+    /** The current user hid the Pro box / Pro banner of this checker ('hub': Site health's) less than 30 days ago. */
+    static function pro_hidden($id) {
+        $uid = get_current_user_id();
+        if (!$uid) return false;
+        $m = get_user_meta($uid, self::PRO_HIDE_META, true);
+        return is_array($m) && isset($m[$id]) && (int) $m[$id] > time();
+    }
+
+    /** Ids whose Pro box can be hidden: catalog ids with Pro bullets, and 'hub' (Site health). */
+    private static function pro_hide_ok($id) {
+        if ($id === 'hub' || $id === 'storehub') return true;   // Site health's and (family 3.6) Store health's Pro box
+        $c = self::catalog()[$id] ?? null;
+        return is_array($c) && !empty($c['pro']);
+    }
+
+    /**
+     * The "Hide for 30 days" control of an upsell box: a one-button form (admin-post without JavaScript; ui.js sends it
+     * by AJAX and replaces the box with a short status line). Escaped HTML.
+     */
+    static function pro_hide_html($id, $what = '') {
+        if (!self::pro_hide_ok($id) || !get_current_user_id() || !current_user_can(self::pro_hide_cap($id))) return '';
+        $back = isset($_SERVER['REQUEST_URI']) ? esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'])) : '';
+        $sr = $what !== '' ? '<span class="screen-reader-text">: ' . esc_html($what) . '</span>' : '';
+        return '<form class="wpsc-pro-hide" method="post" action="' . esc_url(admin_url('admin-post.php')) . '" data-cvf-pro-hide="' . esc_attr($id) . '" data-done="' . esc_attr__('Hidden for 30 days. It comes back after that.', 'clearyvo-media-cleanup') . '">'
+            . '<input type="hidden" name="action" value="wpsitechecker_pro_hide"><input type="hidden" name="id" value="' . esc_attr($id) . '">'
+            . '<input type="hidden" name="_wpnonce" value="' . esc_attr(wp_create_nonce('wpsitechecker_pro_hide')) . '"><input type="hidden" name="back" value="' . esc_attr($back) . '">'
+            . '<button type="submit" class="button-link">' . esc_html__('Hide for 30 days', 'clearyvo-media-cleanup') . $sr . '</button></form>';
+    }
+
+    /** AJAX / admin-post: hide the Pro box and Pro banner of one checker for the current user, for 30 days. */
+    static function pro_hide() {
+        $ajax = wp_doing_ajax();
+        $id = isset($_POST['id']) ? sanitize_key(wp_unslash($_POST['id'])) : '';   // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified below, before anything is stored.
+        if (!check_ajax_referer('wpsitechecker_pro_hide', '_wpnonce', false)) {
+            if ($ajax) wp_send_json_error(['message' => __('Your session has expired. Please reload the page and try again.', 'clearyvo-media-cleanup')], 403);
+            wp_die(esc_html__('Your session has expired. Please reload the page and try again.', 'clearyvo-media-cleanup'), 403);
+        }
+        if (!self::pro_hide_ok($id) || !current_user_can(self::pro_hide_cap($id))) {
+            if ($ajax) wp_send_json_error(['message' => __('Not allowed.', 'clearyvo-media-cleanup')], 403);
+            wp_die(esc_html__('Not allowed.', 'clearyvo-media-cleanup'), 403);
+        }
+        $uid = get_current_user_id();
+        $m = get_user_meta($uid, self::PRO_HIDE_META, true);
+        $m = is_array($m) ? $m : [];
+        foreach ($m as $k => $until) if ((int) $until <= time()) unset($m[$k]);   // forget expired entries
+        $m[$id] = time() + self::PRO_HIDE_DAYS * DAY_IN_SECONDS;
+        update_user_meta($uid, self::PRO_HIDE_META, $m);
+        if ($ajax) wp_send_json_success(['until' => $m[$id]]);
+        $back = isset($_POST['back']) ? esc_url_raw(wp_unslash($_POST['back'])) : '';
+        wp_safe_redirect($back !== '' ? $back : admin_url());
+        exit;
+    }
+
+    /**
+     * The hub menu is shown with Site Toolkit (the hub, or a bundle with modules), with two or more separate checkers, or
+     * when a Pro add-on needs its license. Family 3.5: per hub – the Store Toolkit menu with the Store Toolkit plugin or
+     * with two or more separate WooCommerce checkers; checkers of one hub never count for the other.
+     */
+    static function show($hub = 'site') {
+        if ($hub === 'woo') return self::store_hub_active() || count(self::visible_tools('woo')) >= 2;
+        return self::core_active() || self::hub_active() || count(self::visible_tools('site')) >= 2 || (bool) self::products();
+    }
 
     /**
      * For family plugins: register the page under the hub when it is shown, else as the plugin's own top-level menu.
@@ -241,8 +767,11 @@ final class WPSiteChecker_Family {
             return add_menu_page($title, $menu, $cap1, $slug, $cb1, $icon, $pos1);
         }
         $c = self::catalog()[$id];
-        if (self::show()) return add_submenu_page(self::SLUG, $c['name'], $c['menu'] ?? $c['name'], $cap, $c['page'], $cb);
+        $hub = self::hub_of($id);   // family 3.5: the checker's page goes under its own hub's menu
+        if (self::show($hub)) return add_submenu_page(self::hub($hub)['slug'], $c['name'], $c['menu'] ?? $c['name'], $cap, $c['page'], $cb);
         $label = !empty($c['plugin']) ? $c['plugin'] : $c['name'];
+        // On its own: the plugin's own top-level menu; a WooCommerce checker right after the WooCommerce menu.
+        if ($hub !== 'site') $pos = self::hub($hub)['position'];
         return add_menu_page($label, $c['name'], $cap, $c['page'], $cb, self::icon($id), $pos);
     }
 
@@ -254,13 +783,19 @@ final class WPSiteChecker_Family {
     /** Groups of the dashboard and the website, in order. (Plain strings: the catalog is read before translations load; the interface is English only.) */
     static function groups() {
         return [
+            'seo'      => 'SEO and content',
             'media'    => 'Media',
             'speed'    => 'Speed',
             'security' => 'Security and backup',
-            'seo'      => 'SEO and content',
             'cleanup'  => 'Cleanup',
-            'server'   => 'Server',
-            'privacy'  => 'Privacy',
+            'server'   => 'Server and email',
+            'privacy'  => 'Privacy and compliance',
+            'agency'   => 'Agency',
+            // Family 3.5: groups of the Store Toolkit hub (groups_hub()). Only groups with a checker are shown.
+            'woocommerce'  => 'Prices and compliance',
+            'woo-products' => 'Products and feeds',
+            'woo-speed'    => 'Store speed',
+            'woo-cleanup'  => 'Store cleanup',
         ];
     }
 
@@ -269,6 +804,8 @@ final class WPSiteChecker_Family {
      *   name   short name (Site Toolkit menu), plugin: name of the separate plugin (flagships only)
      *   page   admin page slug, folder/alt: folder of the separate plugin, module: slug in the Site Toolkit plugin
      *   group, order, color, desc (what the Free version does), pro: what Clearyvo Pro adds (empty: all free)
+     *   hub    (family 3.5) 'site' | 'woo'; default: the hub of the group (groups_hub()), else 'site'. A new WooCommerce
+     *          checker is one entry in a woo group ('requires' => ['woocommerce']) plus its src/standalone wrapper.
      */
     static function catalog() {
         static $c = null;
@@ -277,64 +814,106 @@ final class WPSiteChecker_Family {
             // Media
             'mediachecker'   => ['group' => 'media', 'order' => 10, 'color' => '#1FB394', 'name' => 'Media Cleanup', 'plugin' => 'Clearyvo Media Cleanup', 'page' => 'wp-mediachecker', 'folder' => 'clearyvo-media-cleanup', 'alt' => ['mediachecker', 'wp-mediachecker'], 'module' => 'media',
                 'desc' => 'Duplicate, unused and oversized images: find them, see the space they take and move them to a restorable quarantine.',
-                'pro'  => ['Image previews and picture families', 'KEEP suggestion with its reason', 'Everything proposed ticked at once, bulk removal', 'WebP and AVIF copies served at the same address', 'JPEG/PNG compression with verified backups', 'Automatic optimisation of new uploads and of the library in the background', 'Optimisation reports with CSV export']],
+                'pro'  => ['Picture families: every copy of a picture grouped together', 'KEEP suggestion with its reason', 'Everything proposed ticked at once, bulk removal', 'WebP and AVIF copies served at the same address', 'JPEG/PNG compression with verified backups', 'Automatic optimisation of new uploads and of the library in the background', 'Optimisation reports with CSV export']],
             'pdfchecker'     => ['group' => 'media', 'order' => 11, 'color' => '#1FB394', 'name' => 'PDF Cleanup', 'plugin' => 'Clearyvo PDF Cleanup', 'page' => 'wp-pdfchecker', 'folder' => 'clearyvo-pdf-cleanup', 'alt' => ['pdfchecker', 'wp-pdfchecker', 'wp-pdfchecker-free'], 'module' => 'pdf',
                 'desc' => 'Every PDF: where it is used, exact duplicates, files nobody links to, and a cleanup that can be undone for 30 days.'],
-            'video'          => ['group' => 'media', 'order' => 12, 'color' => '#1FB394', 'name' => 'Video Checker', 'page' => 'sitechecker-video', 'module' => 'video',
-                'desc' => 'YouTube, Vimeo and self-hosted videos that no longer play, and pages slowed down by many YouTube players.'],
+            'video'          => ['group' => 'media', 'order' => 12, 'color' => '#1FB394', 'name' => 'Video & Embed Checker', 'plugin' => 'Clearyvo Video & Embed Checker', 'page' => 'sitechecker-video', 'folder' => 'clearyvo-video-embed-checker', 'module' => 'video', 'merged' => ['clearyvo-embed-checker'], 'legacy_pages' => ['clearyvo-embed-checker'],
+                'desc' => 'Videos and embeds that no longer work: deleted, private or blocked YouTube, Vimeo, TikTok, X, Spotify and map embeds, self-hosted videos that do not play, and pages slowed down by many players.',
+                'pro'  => ['Weekly email summary of broken and private embeds']],
             // Speed
             'speedchecker'   => ['group' => 'speed', 'order' => 20, 'color' => '#3F74F2', 'name' => 'Speed Audit', 'plugin' => 'Clearyvo Speed Audit', 'page' => 'wp-speedchecker', 'folder' => 'clearyvo-speed-audit', 'alt' => ['speedchecker', 'wp-speedchecker'], 'module' => 'speed',
                 'desc' => 'Slow pages, the plugins that slow them down, and Core Web Vitals.'],
-            'fonts'          => ['group' => 'speed', 'order' => 21, 'color' => '#3F74F2', 'name' => 'Font Checker', 'page' => 'sitechecker-fonts', 'module' => 'fonts',
+            'fonts'          => ['group' => 'speed', 'order' => 21, 'color' => '#3F74F2', 'name' => 'Font Checker', 'page' => 'sitechecker-fonts', 'plugin' => 'Clearyvo Font Checker', 'folder' => 'clearyvo-font-checker', 'module' => 'fonts',
                 'desc' => 'Fonts the pages download: how many, how heavy, formats, font-display and preload.'],
-            'admin'          => ['group' => 'speed', 'order' => 22, 'color' => '#3F74F2', 'name' => 'Admin Speed', 'page' => 'sitechecker-admin', 'module' => 'admin',
-                'desc' => 'Why the admin is slow: Heartbeat, dashboard widgets, admin notices and heavy screens.'],
+            'admin'          => ['group' => 'speed', 'order' => 22, 'color' => '#3F74F2', 'name' => 'Admin Speed', 'plugin' => 'Clearyvo Admin Speed', 'page' => 'sitechecker-admin', 'folder' => 'clearyvo-admin-speed', 'module' => 'admin',
+                'desc' => 'Why the admin is slow: screen load times, plugins loading files everywhere, Heartbeat API control and dashboard widgets.'],
+            'loadmanager'    => ['group' => 'speed', 'order' => 24, 'color' => '#3F74F2', 'name' => 'Load Manager', 'plugin' => 'Clearyvo Load Manager', 'page' => 'sitechecker-load-manager', 'folder' => 'clearyvo-load-manager', 'module' => 'loadmanager',
+                'desc' => 'Measures what each plugin costs on every page type, unloads plugins where they are not used with rules you test first, verifies the saving and rolls back automatically on errors.',
+                'pro'  => ['URL pattern rules (e.g. /landing/*), also for pages whose type is not known in advance', 'Every suggested rule created in Test Mode with one click', 'A weekly re-profile in the background', 'Email alerts: a rule was turned off after errors, and a plugin made pages slower after an update']],
             // Security and backup
-            'pluginchecker'  => ['group' => 'security', 'order' => 30, 'color' => '#E8506F', 'name' => 'Plugin Health', 'plugin' => 'Clearyvo Plugin Health', 'page' => 'wp-pluginchecker', 'folder' => 'clearyvo-plugin-health', 'alt' => ['pluginchecker', 'wp-pluginchecker'], 'module' => 'plugins',
+            'carbon'         => ['group' => 'speed', 'order' => 23, 'color' => '#3F74F2', 'name' => 'Carbon Checker', 'plugin' => 'Clearyvo Carbon Checker', 'page' => 'sitechecker-carbon', 'folder' => 'clearyvo-carbon-checker', 'module' => 'carbon', 'legacy_pages' => ['clearyvo-carbon-checker'],
+                'desc' => 'Page weight and the CO2 each page view causes (Sustainable Web Design model), with the fixes that save the most.'],
+            'pluginchecker'  => ['group' => 'security', 'order' => 30, 'color' => '#E8506F', 'name' => 'Vulnerability Checker', 'plugin' => 'Clearyvo Vulnerability Checker', 'page' => 'wp-pluginchecker', 'folder' => 'clearyvo-vulnerability-checker', 'alt' => ['clearyvo-plugin-health', 'pluginchecker', 'wp-pluginchecker'], 'module' => 'plugins',   // family 3.4.3: renamed from Clearyvo Plugin Health (clearyvo-plugin-health); id, page, options unchanged
                 'desc' => 'Outdated, abandoned, closed and vulnerable plugins and themes, and a Tidy up for fresh-install leftovers.',
                 'pro'  => ['Email alert when a new vulnerability affects an installed plugin or theme, or a plugin is closed']],
-            'security'       => ['group' => 'security', 'order' => 31, 'color' => '#E8506F', 'name' => 'Security Checker', 'page' => 'sitechecker-security', 'module' => 'security',
+            'security'       => ['group' => 'security', 'order' => 31, 'color' => '#E8506F', 'name' => 'Security Checker', 'page' => 'sitechecker-security', 'plugin' => 'Clearyvo Security Checker', 'folder' => 'clearyvo-security-checker', 'module' => 'security',
                 'desc' => 'Admin accounts, file editing, exposed files, login and REST settings.'],
-            'ssl'            => ['group' => 'security', 'order' => 32, 'color' => '#E8506F', 'name' => 'SSL Checker', 'page' => 'sitechecker-ssl', 'module' => 'ssl',
-                'desc' => 'Certificate expiry and trust, HTTPS redirects and mixed content.',
-                'pro'  => ['Email alert 14 days before the certificate expires']],
+            'ssl'            => ['group' => 'security', 'order' => 32, 'color' => '#E8506F', 'name' => 'SSL Checker', 'plugin' => 'Clearyvo SSL Checker', 'page' => 'sitechecker-ssl', 'folder' => 'clearyvo-ssl-checker', 'module' => 'ssl', 'merged' => ['clearyvo-renewal-checker'], 'legacy_pages' => ['clearyvo-renewal-checker'],
+                'desc' => 'Certificate expiry and trust, HTTPS redirects and mixed content, with fixes for http:// links and insecure resources, plus a renewal list for domains, hosting and licences.',
+                'pro'  => ['Email alerts before the certificate expires (30, 14, 7 and 1 days ahead by default), also for your other hosts', 'Email reminders before domain, hosting and licence renewals']],
             'backupchecker'  => ['group' => 'security', 'order' => 33, 'color' => '#E8506F', 'name' => 'Site Backup', 'plugin' => 'Clearyvo Site Backup', 'page' => 'wp-backupchecker', 'folder' => 'clearyvo-site-backup', 'alt' => ['backupchecker', 'wp-backupchecker', 'wp-backupchecker-free'], 'module' => 'backup',
                 'desc' => 'Backups in small, resumable steps, with a size report and a standalone restorer.'],
             // SEO and content
-            'seochecker'     => ['group' => 'seo', 'order' => 40, 'color' => '#8D5CF0', 'name' => 'Clearyvo SEO', 'menu' => 'SEO', 'plugin' => 'Clearyvo SEO', 'page' => 'wp-seochecker', 'folder' => 'clearyvo-seo', 'alt' => ['clearyvo-image-alt-seo', 'image-alt-seo-checker', 'wp-image-alt-seo-checker', 'wp-seochecker-free'], 'module' => 'seo',
+            'seochecker'     => ['group' => 'seo', 'order' => 2, 'color' => '#8D5CF0', 'name' => 'Clearyvo SEO', 'menu' => 'SEO', 'plugin' => 'Clearyvo SEO', 'page' => 'wp-seochecker', 'folder' => 'clearyvo-seo', 'alt' => ['clearyvo-image-alt-seo', 'image-alt-seo-checker', 'wp-image-alt-seo-checker', 'wp-seochecker-free'], 'module' => 'seo',
                 'desc' => 'Complete SEO without keyword stuffing: real image ALT texts from page context, titles and descriptions, schema, sitemap, redirects, a full site audit and import from Yoast and Rank Math.',
                 'pro'  => ['AI image descriptions with your own Claude or OpenAI key, in the background and on upload', 'Internal link ideas for pages nobody links to', 'Structured data: LocalBusiness and Service', 'Search Console import: keyword conflicts and ideas', 'Image loading fixes: lazy-loaded hero image, missing width and height', 'Scheduled audits by email and a white-label report']],
-            'linkchecker'    => ['group' => 'seo', 'order' => 41, 'color' => '#8D5CF0', 'name' => 'Broken Links', 'plugin' => 'Clearyvo Broken Links', 'page' => 'wp-linkchecker', 'folder' => 'clearyvo-broken-links', 'alt' => ['linkchecker', 'wp-linkchecker', 'wp-linkchecker-free'], 'module' => 'links',
-                'desc' => 'Broken links, redirects and missing images on every page, menus and footers included, fixed where they are written.'],
-            'indexing'       => ['group' => 'seo', 'order' => 42, 'color' => '#8D5CF0', 'name' => 'Indexing Checker', 'page' => 'sitechecker-indexing', 'module' => 'indexing',
-                'desc' => 'Sitemap against the real pages, robots.txt, stray noindex and canonical problems.'],
-            'schema'         => ['group' => 'seo', 'order' => 43, 'color' => '#8D5CF0', 'name' => 'Schema Checker', 'page' => 'sitechecker-schema', 'module' => 'schema',
+            'linkchecker'    => ['group' => 'seo', 'order' => 3, 'color' => '#8D5CF0', 'name' => 'Broken Links', 'plugin' => 'Clearyvo Broken Link Checker', 'page' => 'wp-linkchecker', 'folder' => 'clearyvo-broken-links', 'alt' => ['linkchecker', 'wp-linkchecker', 'wp-linkchecker-free'], 'module' => 'links',
+                'desc' => 'Broken links, redirects and missing images on every page, menus and footers included, fixed where they are written.',
+                'pro'  => ['Weekly email of new broken links']],
+            'indexing'       => ['group' => 'seo', 'order' => 4, 'color' => '#8D5CF0', 'name' => 'Indexing Checker', 'page' => 'sitechecker-indexing', 'plugin' => 'Clearyvo Indexing Checker', 'folder' => 'clearyvo-indexing-checker', 'module' => 'indexing',
+                'desc' => 'Sitemap against the real pages, robots.txt, stray noindex and "Discourage search engines", with one-click fixes you can undo, and IndexNow for Bing, Yandex and others.',
+                'pro'  => ['Google index status of every sitemap page from the Search Console URL Inspection API: indexed, crawled or discovered but not indexed, noindex, canonical issues and the last crawl', 'Email alert when pages drop out of Google\'s index']],
+            'schema'         => ['group' => 'seo', 'order' => 5, 'color' => '#8D5CF0', 'name' => 'Schema Checker', 'page' => 'sitechecker-schema', 'plugin' => 'Clearyvo Schema Checker', 'folder' => 'clearyvo-schema-checker', 'module' => 'schema',
                 'desc' => 'Structured data on the pages: missing required fields and invalid values.'],
-            'content'        => ['group' => 'seo', 'order' => 44, 'color' => '#8D5CF0', 'name' => 'Content Checker', 'page' => 'sitechecker-content', 'module' => 'content',
-                'desc' => 'Outdated, thin and forgotten content, old drafts, unused shortcodes, terms and custom fields.'],
-            'translation'    => ['group' => 'seo', 'order' => 45, 'color' => '#8D5CF0', 'name' => 'Translation Checker', 'page' => 'sitechecker-translation', 'module' => 'translation',
+            'content'        => ['group' => 'seo', 'order' => 6, 'color' => '#8D5CF0', 'name' => 'Content Checker', 'plugin' => 'Clearyvo Content Checker', 'page' => 'sitechecker-content', 'folder' => 'clearyvo-content-checker', 'module' => 'content', 'merged' => ['clearyvo-content-decay-checker'], 'legacy_pages' => ['cvcd-content-decay', 'clearyvo-content-decay-checker', 'sitechecker-leftovers'],
+                'desc' => 'Which posts to refresh first: a freshness score from outdated years, age, thin text, orphan posts and broken internal links, plus near-duplicates, old drafts and leftover shortcodes, terms and custom fields.',
+                'pro'  => ['Search Console import: posts that lose clicks, impressions or ranking move up the priority list']],
+            'permalinks'     => ['group' => 'seo', 'order' => 8, 'color' => '#8D5CF0', 'name' => 'Permalink Checker', 'plugin' => 'Clearyvo Permalink Checker', 'page' => 'sitechecker-permalinks', 'folder' => 'clearyvo-permalink-checker', 'module' => 'permalinks',
+                'desc' => 'Permalink settings, outdated rewrite rules, pages that return 404, slug conflicts and server rewrite setup.'],
+            'translation'    => ['group' => 'seo', 'order' => 7, 'color' => '#8D5CF0', 'name' => 'Translation Checker', 'page' => 'sitechecker-translation', 'plugin' => 'Clearyvo Translation Checker', 'folder' => 'clearyvo-translation-checker', 'module' => 'translation',
                 'desc' => 'Missing and outdated translations with WPML or Polylang.'],
             // Cleanup
             'junkchecker'    => ['group' => 'cleanup', 'order' => 50, 'color' => '#6C7E99', 'name' => 'Database Cleanup', 'plugin' => 'Clearyvo Database Cleanup', 'page' => 'wp-database-junkchecker', 'folder' => 'clearyvo-database-cleanup', 'alt' => ['database-junkchecker', 'wp-database-junkchecker'], 'module' => 'database',
-                'desc' => 'Database junk and the plugin that left it: leftovers, autoload bloat, orphaned data, revisions and transients.'],
+                'desc' => 'Database junk and the plugin that left it: Action Scheduler tables, leftovers, autoload bloat, orphaned data, revisions and transients.'],
             'spacechecker'   => ['group' => 'cleanup', 'order' => 51, 'color' => '#6C7E99', 'name' => 'Disk Space', 'plugin' => 'Clearyvo Disk Space Analyzer', 'page' => 'wp-spacechecker', 'folder' => 'clearyvo-disk-space', 'alt' => ['spacechecker', 'wp-spacechecker', 'wp-spacechecker-free'], 'module' => 'space',
                 'desc' => 'What takes up your hosting space: folders, logs, forgotten archives and thumbnails. Read-only.'],
             // Server
-            'hosting'        => ['group' => 'server', 'order' => 60, 'color' => '#6C7E99', 'name' => 'Hosting Checker', 'page' => 'sitechecker-hosting', 'module' => 'hosting',
+            'hosting'        => ['group' => 'server', 'order' => 60, 'color' => '#6C7E99', 'name' => 'Hosting Checker', 'page' => 'sitechecker-hosting', 'plugin' => 'Clearyvo Hosting Checker', 'folder' => 'clearyvo-hosting-checker', 'module' => 'hosting',
                 'desc' => 'PHP version, limits, OPcache and object cache, database server and how well the hosting fits.'],
-            'errorlog'       => ['group' => 'server', 'order' => 61, 'color' => '#6C7E99', 'name' => 'Error Log', 'page' => 'sitechecker-errors', 'module' => 'errorlog',
+            'errorlog'       => ['group' => 'server', 'order' => 61, 'color' => '#6C7E99', 'name' => 'Error Log', 'page' => 'sitechecker-errors', 'plugin' => 'Clearyvo Error Log', 'folder' => 'clearyvo-error-log', 'module' => 'errorlog',
                 'desc' => 'PHP errors grouped and explained in plain words, with the plugin that causes them.',
                 'pro'  => ['Email alert when a new fatal error appears']],
-            'cron'           => ['group' => 'server', 'order' => 62, 'color' => '#6C7E99', 'name' => 'Cron Jobs', 'page' => 'sitechecker-cron', 'module' => 'cron',
-                'desc' => 'WP-Cron events that are stuck, late, duplicated or left by removed plugins.'],
+            'cron'           => ['group' => 'server', 'order' => 62, 'color' => '#6C7E99', 'name' => 'Cron Checker', 'plugin' => 'Clearyvo Cron Checker', 'page' => 'sitechecker-cron', 'folder' => 'clearyvo-cron-checker', 'module' => 'cron',
+                'desc' => 'Does WP-Cron run at all? Late, stuck and duplicated events, events of removed plugins, and which plugin runs what.'],
             // Privacy
-            'privacychecker' => ['group' => 'privacy', 'order' => 70, 'color' => '#E8506F', 'name' => 'Privacy Audit', 'plugin' => 'Clearyvo Privacy Audit', 'page' => 'wp-privacychecker', 'folder' => 'clearyvo-privacy-audit', 'alt' => ['privacychecker', 'wp-privacychecker'], 'module' => 'privacy',
+            'email'          => ['group' => 'server', 'order' => 63, 'color' => '#6C7E99', 'name' => 'Email Checker', 'plugin' => 'Clearyvo Email Checker', 'page' => 'sitechecker-email', 'folder' => 'clearyvo-email-checker', 'module' => 'email', 'legacy_pages' => ['clearyvo-email-checker'],
+                'desc' => 'Why WordPress and WooCommerce emails do not arrive or land in spam: test email, sending plugin, sender address, SPF, DKIM, DMARC and MX.'],
+            'privacychecker' => ['group' => 'privacy', 'order' => 70, 'color' => '#D9468F', 'name' => 'Privacy Audit', 'plugin' => 'Clearyvo Privacy Audit', 'page' => 'wp-privacychecker', 'folder' => 'clearyvo-privacy-audit', 'alt' => ['privacychecker', 'wp-privacychecker'], 'module' => 'privacy',
                 'desc' => 'Third parties the pages contact before consent, the cookies they set, Consent Mode and the privacy policy page.'],
             // The Site Toolkit plugin and Clearyvo Pro
+            'accessibility'  => ['group' => 'privacy', 'order' => 71, 'color' => '#D9468F', 'name' => 'Accessibility Checker', 'plugin' => 'Clearyvo Accessibility Checker', 'page' => 'sitechecker-accessibility', 'folder' => 'clearyvo-accessibility-checker', 'module' => 'accessibility', 'legacy_pages' => ['clearyvo-accessibility-checker'],
+                'desc' => 'Automated WCAG 2.1 AA checks for pages, posts and products, with a score per page, to prepare for the European Accessibility Act.'],
+            // WooCommerce: the Store Toolkit hub (family 3.5; groups_hub()). Not in Clearyvo Pro (owner 2026-11-05).
+            'omnibus'        => ['group' => 'woocommerce', 'hub' => 'woo', 'order' => 80, 'color' => '#7F54B3', 'name' => 'Omnibus Price History', 'plugin' => 'Clearyvo Omnibus Price History', 'page' => 'sitechecker-omnibus', 'folder' => 'clearyvo-omnibus-price-history', 'module' => 'omnibus', 'legacy_pages' => ['clearyvo-omnibus-price-history'],
+                'requires' => ['woocommerce'], 'starts_off' => true, 'cap' => 'manage_woocommerce',   // front-end output: switched on by the owner
+                'desc' => 'Logs WooCommerce prices and shows the lowest price of the last 30 days next to sale prices (EU Omnibus Directive), with a discount check.'],
+            // Family 3.6: the WooCommerce plugins of the other session (docs/WOO-INTEGRATION.md). Page slugs, options, tables
+            // and AJAX actions are the ones of their first releases (productchecker 0.1.0, feedchecker 0.1.0, Store Speed Test 0.3.2).
+            'productchecker' => ['group' => 'woo-products', 'hub' => 'woo', 'order' => 82, 'color' => '#7F54B3', 'name' => 'Product Checker', 'plugin' => 'Clearyvo Product Checker', 'page' => 'productchecker', 'folder' => 'clearyvo-product-checker', 'alt' => ['productchecker'], 'module' => 'products',
+                'requires' => ['woocommerce'], 'cap' => 'manage_woocommerce',
+                'desc' => 'Product problems that stop or hurt sales: missing prices, broken variations, stock conflicts, duplicate SKUs, missing images and shipping data, with why each one matters and how to fix it.'],
+            'feedchecker'    => ['group' => 'woo-products', 'hub' => 'woo', 'order' => 83, 'color' => '#7F54B3', 'name' => 'Feed Checker', 'plugin' => 'Clearyvo Feed Checker', 'page' => 'feedchecker', 'folder' => 'clearyvo-feed-checker', 'alt' => ['feedchecker'], 'module' => 'feeds',
+                'requires' => ['woocommerce'], 'cap' => 'manage_woocommerce',
+                'desc' => 'Why Google Merchant Center and Árukereső reject or hide products: missing required data, invalid GTIN and EAN codes, and feed prices or stock that do not match the shop.'],
+            'storespeed'     => ['group' => 'woo-speed', 'hub' => 'woo', 'order' => 85, 'color' => '#7F54B3', 'name' => 'Store Speed Test', 'plugin' => 'Clearyvo Store Speed Test for WooCommerce', 'page' => 'clearyvo-store-speed-test', 'folder' => 'clearyvo-store-speed-test-for-woocommerce', 'module' => 'storespeed',
+                'requires' => ['woocommerce'], 'cap' => 'manage_woocommerce',
+                'desc' => 'Times the shop, product, cart and checkout pages and the checkout steps, shows which plugin slows the store down, checks WooCommerce database bloat and fixes the safe things with one click you can undo.',
+                'pro'  => ['WooCommerce scripts and styles removed from pages that are not shop pages, the password meter only where it is needed', 'Fix all safe items in one go, with one before/after measurement', 'Abandoned checkout drafts and old failed, cancelled and unpaid orders moved to the trash, with undo', 'Action Scheduler history cleanup and a 7-day retention', 'Switches for order attribution, WooCommerce Analytics and admin suggestions', 'Product lookup tables and term counts rebuilt', 'Store rules in Load Manager: cart, checkout, My account and product category pages, "only load on", payment and shipping plugins protected']],
+            // Agency
+            'handbook'       => ['group' => 'agency', 'order' => 90, 'color' => '#18213A', 'name' => 'Site Handbook', 'plugin' => 'Clearyvo Site Handbook', 'page' => 'sitechecker-handbook', 'folder' => 'clearyvo-site-handbook', 'module' => 'handbook', 'legacy_pages' => ['clearyvo-site-handbook'],
+                'site_score' => false,   // a readiness checklist: shown with its own score, not averaged into the dial
+                'desc' => 'A branded client handover handbook of the site — pages, menus, plugins, forms, how-to guides — printable as PDF.'],
             'sitechecker'     => ['group' => '', 'order' => 0, 'color' => '#18213A', 'name' => 'Site Toolkit', 'plugin' => 'Clearyvo Site Toolkit', 'page' => self::SLUG, 'folder' => 'clearyvo-site-toolkit', 'alt' => ['sitechecker', 'wp-sitechecker'], 'logo' => 'hub', 'core' => true,
-                'desc' => 'All 22 checkers in one plugin. Switch on only the ones you need.'],
+                'desc' => 'One menu, one Site health score and one-click install of every free Clearyvo site checker.'],
+            'storetoolkit'    => ['group' => '', 'hub' => 'woo', 'order' => 0, 'color' => '#7F54B3', 'name' => 'Store Toolkit', 'plugin' => 'Clearyvo Store Toolkit', 'page' => self::STORE_SLUG, 'folder' => 'clearyvo-store-toolkit', 'alt' => ['clearyvo-woo-toolkit'], 'logo' => 'storetoolkit', 'core' => true,
+                'requires' => ['woocommerce'],
+                'desc' => 'One menu, one Store health score and one-click install of every free Clearyvo checker for WooCommerce.'],
+            // Family 3.6: the paid add-on of the store checkers (sold outside WordPress.org; was "Clearyvo Woo Pro", clearyvo-woo-pro).
+            'storepro'        => ['group' => '', 'hub' => 'woo', 'order' => 1, 'color' => '#EFA63E', 'name' => 'Clearyvo Store Pro', 'plugin' => 'Clearyvo Store Pro', 'page' => 'clearyvo-store-pro', 'folder' => 'clearyvo-store-pro', 'alt' => ['clearyvo-woo-pro'], 'logo' => 'storepro', 'pro' => true, 'addon' => true,
+                'requires' => ['woocommerce'],
+                'desc' => 'The Pro features of the store checkers for WooCommerce: one-click WooCommerce speed fixes with a Fix all, and store rules for Load Manager. Its own licence; not part of Clearyvo Pro.'],
             'sitechecker-pro' => ['group' => '', 'order' => 1, 'color' => '#EFA63E', 'name' => 'Clearyvo Pro', 'plugin' => 'Clearyvo Pro', 'page' => self::SLUG, 'folder' => 'clearyvo-pro', 'alt' => ['sitechecker-pro', 'wp-sitechecker-pro'], 'pro' => true, 'addon' => true,
-                'desc' => 'One add-on for every Pro feature: image optimisation, AI ALT texts, alerts and reports. One license, updates and support.'],
+                'desc' => 'Every site checker in one plugin, plus email alerts and a weekly site health summary, with one licence, updates and support. The WooCommerce checkers are free in Store Toolkit.'],
             // Retired: kept so that older plugins that still register these ids are recognised.
             'seochecker-pro'  => ['group' => '', 'order' => 99, 'color' => '#EFA63E', 'name' => 'Clearyvo SEO Pro', 'page' => 'wp-seochecker', 'folder' => 'wp-seochecker-pro', 'pro' => true, 'addon' => true, 'retired' => 'sitechecker-pro', 'desc' => ''],
             'imagesizechecker' => ['group' => '', 'order' => 99, 'color' => '#1FB394', 'name' => 'ImageSizeChecker', 'page' => 'wp-imagesizechecker', 'folder' => 'wp-imagesizechecker', 'retired' => 'mediachecker', 'logo' => 'mediachecker', 'desc' => ''],
@@ -363,7 +942,7 @@ final class WPSiteChecker_Family {
         // In the network admin only a few checkers have a page; the others open on the main site's admin.
         if (preg_match('/[?&]page=([^&#]+)/', $u, $m)) {
             global $submenu, $admin_page_hooks;
-            $here = isset($admin_page_hooks[$m[1]]);
+            $here = isset($admin_page_hooks[$m[1]]) || (class_exists('WPSiteChecker_Family_Menu', false) && WPSiteChecker_Family_Menu::has_page($m[1]));
             foreach ((array) $submenu as $items) foreach ((array) $items as $it) if (($it[2] ?? '') === $m[1]) $here = true;
             if (!$here) return get_admin_url(get_main_site_id(), $u);
         }
@@ -418,7 +997,8 @@ final class WPSiteChecker_Family {
     static function active_ids() {
         $ids = array_keys(self::tools());
         foreach (self::products() as $slug => $p) foreach (self::catalog() as $id => $c) if (($c['folder'] ?? '') === $slug) $ids[] = $id;
-        if (self::core_active()) $ids[] = 'sitechecker';
+        if (self::core_active() || self::hub_active()) $ids[] = 'sitechecker';
+        if (self::store_hub_active()) $ids[] = 'storetoolkit';
         return array_values(array_unique($ids));
     }
 
@@ -429,7 +1009,7 @@ final class WPSiteChecker_Family {
         $u = apply_filters('wpsitechecker_get_url', '', $id, $c);
         if ($u) return (string) $u;
         if (!empty($c['pro'])  && !empty($c['addon'])) return self::shop_url();
-        if (!empty($c['core'])) return self::site_url('sitechecker/');
+        if (!empty($c['core'])) return self::site_url($id === 'sitechecker' ? 'sitechecker/' : $id . '/');
         return self::site_url('tools/' . $id . '/');
     }
 
@@ -438,6 +1018,7 @@ final class WPSiteChecker_Family {
         $c = self::catalog()[$id];
         if (in_array($id, self::active_ids(), true)) return ['on', ''];
         if (self::core_active() && !empty($c['module']) && isset(CVSC_Modules::registry()[$c['module']])) return ['off', ''];
+        if (!empty($c['module']) && self::provider_of($c['module']) !== '') return ['off', ''];   // family 3.4: shipped by an active provider, switched off there
         $by = $by ?? self::plugin_files();
         $file = $by[$c['folder'] ?? ''] ?? '';
         foreach ((array) ($c['alt'] ?? []) as $alt) if ($file === '' && isset($by[$alt])) $file = $by[$alt];   // earlier folder names ("wp-...", "...-free")
@@ -455,6 +1036,10 @@ final class WPSiteChecker_Family {
         }
         if ($st === 'off' && current_user_can('manage_options')) return '<a class="' . $cls . '" href="' . esc_url(admin_url('admin.php?page=wp-sitechecker-modules#module-' . $c['module'])) . '">' . esc_html__('Turn on', 'clearyvo-media-cleanup') . '</a>';
         if ($st === 'installed' && current_user_can('activate_plugins')) return '<a class="' . $cls . '" href="' . esc_url(wp_nonce_url(admin_url('plugins.php?action=activate&plugin=' . rawurlencode($file)), 'activate-plugin_' . $file)) . '">' . esc_html__('Activate', 'clearyvo-media-cleanup') . '</a>';
+        // Family 3.4: with the Site Toolkit hub, "Install" opens its Modules screen at the checker's row (one click there
+        // installs it from WordPress.org); nothing is ever installed from a link.
+        $hub = self::hub(self::hub_of($id));   // family 3.5: the installer of the checker's own hub
+        if ($st === 'missing' && $hub['running'] && empty($c['core']) && !empty($c['folder']) && current_user_can('install_plugins')) return '<a class="' . $cls . '" href="' . esc_url(self::admin_url('admin.php?page=' . $hub['modules'] . '#checker-' . $id)) . '">' . esc_html__('Install', 'clearyvo-media-cleanup') . '</a>';
         if ($st === 'missing' && current_user_can('install_plugins') && ($u = self::get_url($id))) return '<a class="' . $cls . '" href="' . esc_url($u) . '" target="_blank" rel="noopener">' . esc_html__('Get it', 'clearyvo-media-cleanup') . '</a>';
         return '';
     }
@@ -464,7 +1049,7 @@ final class WPSiteChecker_Family {
     /** One card of the "More from Clearyvo" box. */
     private static function card($id, $by) {
         $c = self::catalog()[$id];
-        $h = '<div class="wpsc-fam-card" style="border-top-color:' . esc_attr($c['color'] ?? '#2563eb') . '">' . self::logo($id, 44) . '<div class="b"><h3>' . esc_html($c['plugin'] ?? $c['name']) . (!empty($c['addon']) ? '<span class="tag pro">Pro</span>' : '') . '</h3><p>' . esc_html($c['desc']) . '</p>';
+        $h = '<div class="wpsc-fam-card" style="border-inline-start-color:' . esc_attr($c['color'] ?? '#2563eb') . '">' . self::logo($id, 44) . '<div class="b"><h3>' . esc_html($c['plugin'] ?? $c['name']) . (!empty($c['addon']) ? '<span class="tag pro">Pro</span>' : '') . '</h3><p>' . esc_html($c['desc']) . '</p>';
         return $h . self::goto_button($id, false, $by) . '</div></div>';
     }
 
@@ -473,18 +1058,23 @@ final class WPSiteChecker_Family {
      * checker), then a few separate checkers that are not here yet. Nothing with the Site Toolkit plugin.
      */
     static function promo($current) {
-        if (!current_user_can('edit_posts') || self::core_active()) return;
+        // Family 3.5: a checker promotes its own hub and the other checkers of that hub (a WooCommerce checker: Store
+        // Toolkit and the other store checkers; the others: Site Toolkit and the site checkers).
+        $hub = self::hub_of($current);
+        if (!current_user_can('edit_posts') || self::hub_running($hub) || ($hub === 'site' && self::core_active())) return;   // the hub lists every checker itself
         $by = self::plugin_files(); $cards = ''; $n = 0;
-        $ids = array_merge(['sitechecker'], array_keys(self::flagships()));
+        $ids = array_merge([self::hub($hub)['id']], array_keys(array_filter(self::flagships(), function ($c, $id) use ($hub) { return self::hub_of($id) === $hub; }, ARRAY_FILTER_USE_BOTH)));
         foreach ($ids as $id) {
-            if ($id === $current) continue;
+            if ($id === $current || !WPSiteChecker_Family_Health::requirements_met($id)) continue;
             list($st) = self::state($id, $by);
             if ($st === 'on') continue;
             $cards .= self::card($id, $by);
             if (++$n >= 4) break;
         }
         if ($cards === '') return;
-        echo '<div class="wpsc-fam"><h2>' . esc_html__('More from Clearyvo', 'clearyvo-media-cleanup') . '</h2><p class="sub">' . esc_html__('Each checker is useful on its own. The Site Toolkit plugin has all of them in one place, switched on one by one.', 'clearyvo-media-cleanup') . '</p><div class="wpsc-fam-cards">' . $cards . '</div></div>';   // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+        $sub = $hub === 'woo' ? __('Each checker is useful on its own. Store Toolkit brings the WooCommerce checkers together: one menu, one Store health score, and one-click install of every free store checker.', 'clearyvo-media-cleanup')
+            : __('Each checker is useful on its own. Site Toolkit brings them together: one menu, one Site health score, and one-click install of every free checker.', 'clearyvo-media-cleanup');
+        echo '<div class="wpsc-fam"><h2>' . esc_html__('More from Clearyvo', 'clearyvo-media-cleanup') . '</h2><p class="sub">' . esc_html($sub) . '</p><div class="wpsc-fam-cards">' . $cards . '</div></div>';   // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
     }
 
     /** A one-line pointer to another tool, in context ("Large image folder? ..."). Returns '' when it makes no sense. */
@@ -503,14 +1093,27 @@ final class WPSiteChecker_Family {
         $c = self::catalog()[$id] ?? null;
         if (!$c || empty($c['pro']) || !is_array($c['pro'])) return '';
         $li = ''; foreach ($c['pro'] as $f) $li .= '<li>' . esc_html($f) . '</li>';
+        if (!self::pro_for($id) && self::pro_full()) {
+            // Clearyvo Pro is active but does not include this checker's Pro features. Family 3.4.5: where a Pro add-on has
+            // them (Media Cleanup Pro, Clearyvo SEO Pro), say so: it is a separate product with its own license.
+            $solo = self::pro_solo($id);
+            if ($solo !== '') {
+                /* translators: %s: name of a Pro add-on */
+                return '<div class="wpsc-probox later"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html(sprintf(__('Not part of Clearyvo Pro: these features come with %s', 'clearyvo-media-cleanup'), $solo)) . '</h3><ul>' . $li . '</ul><p style="margin:0">' . esc_html(sprintf(/* translators: %s: name of a Pro add-on */ __('%s is a separate add-on with its own license; your Clearyvo Pro license does not include it.', 'clearyvo-media-cleanup'), $solo)) . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('See the Pro plans', 'clearyvo-media-cleanup') . '<span class="screen-reader-text"> ' . esc_html__('(opens in a new tab)', 'clearyvo-media-cleanup') . '</span></a></p></div>';
+            }
+            return '<div class="wpsc-probox later"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Not in your Clearyvo Pro version yet', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul><p style="margin:0">' . esc_html__('These features are planned for a later Clearyvo Pro version.', 'clearyvo-media-cleanup') . '</p></div>';
+        }
         if (self::pro_for($id)) {
             return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Pro is active: these features are on', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul></div>';
         }
-        $solo = self::pro_solo($id);
+        if (self::pro_hidden($id)) return '';   // "Hide for 30 days" (per user)
+        $offer = self::pro_offer($id);
         /* translators: %s: name of a Pro package */
-        $alone = $solo !== '' ? ' ' . sprintf(__('Only this checker: %s.', 'clearyvo-media-cleanup'), $solo) : '';
-        return '<div class="wpsc-probox"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html(sprintf(/* translators: %s: value */ __('What Pro adds to %s', 'clearyvo-media-cleanup'), $c['name'])) . '</h3><ul>' . $li . '</ul>'
-            . '<p style="margin:0">' . esc_html__('Clearyvo Pro unlocks the Pro features of every checker.', 'clearyvo-media-cleanup') . esc_html($alone) . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('See the Pro plans', 'clearyvo-media-cleanup') . '</a></p></div>';
+        $who = $offer !== 'Clearyvo Pro' ? sprintf(__('These features come with %s, a separate add-on with its own license (not part of Clearyvo Pro).', 'clearyvo-media-cleanup'), $offer) : __('Clearyvo Pro unlocks these features.', 'clearyvo-media-cleanup');
+        /* translators: %s: checker name */
+        $hide = self::pro_hide_html($id, sprintf(__('the Pro box of %s', 'clearyvo-media-cleanup'), $c['name']));
+        return '<div class="wpsc-probox' . ($hide !== '' ? ' has-hide' : '') . '" data-cvf-pro="' . esc_attr($id) . '"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html(sprintf(/* translators: %s: value */ __('What Pro adds to %s', 'clearyvo-media-cleanup'), $c['name'])) . '</h3><ul>' . $li . '</ul>'
+            . '<p style="margin:0">' . esc_html($who) . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('See the Pro plans', 'clearyvo-media-cleanup') . '<span class="screen-reader-text"> ' . esc_html__('(opens in a new tab)', 'clearyvo-media-cleanup') . '</span></a></p>' . $hide . '</div>';
     }
 
     /**
@@ -526,8 +1129,11 @@ final class WPSiteChecker_Family {
      */
     static function pro_banner($id, $title, $text, array $points = [], $art = '') {
         if (self::pro_for($id)) return;
-        $solo  = class_exists('CVSC_Modules', false) ? '' : self::pro_solo($id);
-        $main  = $solo !== '' ? $solo : 'Clearyvo Pro';
+        // Family 3.4: Clearyvo Pro is active but does not contain this checker's Pro features yet: no upsell (as pro_box()).
+        if (self::pro_full()) return;
+        if (self::pro_hidden($id)) return;   // "Hide for 30 days" (per user, shared with the Pro box)
+        $main  = self::pro_offer($id);
+        $solo  = $main !== 'Clearyvo Pro' ? $main : '';
         $li = ''; foreach ($points as $f) $li .= '<li>' . esc_html($f) . '</li>';
         $pic = '';
         if ($art === 'previews') {
@@ -537,10 +1143,13 @@ final class WPSiteChecker_Family {
         }
         /* translators: %s: name of a Pro package */
         $cta  = sprintf(__('Get %s', 'clearyvo-media-cleanup'), $main);
-        $also = $solo !== '' ? '<span class="wpsc-promo-also">' . esc_html__('or Clearyvo Pro: the Pro features of every checker, one license.', 'clearyvo-media-cleanup') . '</span>' : '';
-        $html = '<div class="wpsc-promo">' . $pic . '<div class="wpsc-promo-b"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html($title) . '</h3><p>' . esc_html($text) . '</p>'
+        $also = '';   // family 3.4.5: Clearyvo Pro does not contain the add-ons' features, so it is not offered as an alternative
+        $c = self::catalog()[$id] ?? null;
+        /* translators: %s: checker name */
+        $hide = self::pro_hide_html($id, sprintf(__('the Pro banner of %s', 'clearyvo-media-cleanup'), is_array($c) ? $c['name'] : $id));
+        $html = '<div class="wpsc-promo' . ($hide !== '' ? ' has-hide' : '') . '" data-cvf-pro="' . esc_attr($id) . '">' . $pic . '<div class="wpsc-promo-b"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html($title) . '</h3><p>' . esc_html($text) . '</p>'
             . ($li ? '<ul>' . $li . '</ul>' : '')
-            . '<p class="wpsc-promo-cta"><a class="button button-primary" href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html($cta) . '</a> ' . $also . '</p></div></div>';
+            . '<p class="wpsc-promo-cta"><a class="button button-primary" href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html($cta) . '<span class="screen-reader-text"> ' . esc_html__('(opens in a new tab)', 'clearyvo-media-cleanup') . '</span></a> ' . $also . '</p>' . $hide . '</div></div>';
         echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- every part is escaped above; the style block is a constant.
     }
 
@@ -558,48 +1167,94 @@ final class WPSiteChecker_Family {
 
     /** Old bookmarks of the Site Toolkit 0.x dashboard open the new one. */
     static function legacy_redirect() {
-        if (!isset($_GET['page']) || sanitize_key(wp_unslash($_GET['page'])) !== self::LEGACY_SLUG) return;   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- redirect only.
-        if (!self::show()) return;
-        wp_safe_redirect(self::admin_url('admin.php?page=' . self::SLUG));
-        exit;
+        $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- redirect only.
+        if ($page === '') return;
+        if ($page === self::LEGACY_SLUG) {
+            if (!self::show()) return;
+            wp_safe_redirect(self::admin_url('admin.php?page=' . self::SLUG));
+            exit;
+        }
+        // Family 3.1: catalog legacy_pages (the admin pages of the Clearyvo Core 0.2.x builds, merged tools) open the
+        // checker's page with the other query arguments kept. Only reached when no plugin registers that slug any more,
+        // so a module that redirects its old slug itself is never redirected twice. A merged tool's page adds a one-time
+        // "X is now part of Y" notice (wpsc_moved, removed from the address bar after display).
+        foreach (self::catalog() as $id => $c) {
+            if (empty($c['legacy_pages']) || empty($c['page']) || !in_array($page, (array) $c['legacy_pages'], true)) continue;
+            $args = array_diff_key(array_map(function ($v) { return is_scalar($v) ? sanitize_text_field(wp_unslash((string) $v)) : ''; }, $_GET), ['page' => 1]);   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- redirect only; values sanitised.
+            if (!empty($c['merged'])) $args['wpsc_moved'] = $id;
+            wp_safe_redirect(add_query_arg(array_map('rawurlencode', $args), self::admin_url('admin.php?page=' . $c['page'])));
+            exit;
+        }
     }
+
+    /** Name of a merged tool from its folder: clearyvo-content-decay-checker → Content Decay Checker. */
+    static function merged_name($folder) {
+        return ucwords(str_replace('-', ' ', preg_replace('/^clearyvo-/', '', (string) $folder)));
+    }
+
+    /** The one-time notice after a redirect from a merged tool's old page: "Renewal Checker is now part of SSL Checker." */
+    static function moved_notice() {
+        $id = isset($_GET['wpsc_moved']) ? sanitize_key(wp_unslash($_GET['wpsc_moved'])) : '';   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+        $c  = $id !== '' ? (self::catalog()[$id] ?? null) : null;
+        if (!$c || empty($c['merged'])) return;
+        $old = implode(', ', array_map([__CLASS__, 'merged_name'], (array) $c['merged']));
+        /* translators: 1: earlier tool(s), 2: checker */
+        self::out('<div class="notice notice-info is-dismissible"><p>' . esc_html(sprintf(__('%1$s is now part of %2$s. Update your bookmarks to this page.', 'clearyvo-media-cleanup'), $old, $c['name'])) . '</p></div>');
+    }
+
+    /** removable_query_args: the moved notice shows once. */
+    static function removable_args($args) { $args[] = 'wpsc_moved'; return $args; }
 
     static function menu() {
-        if (!self::show()) return;
-        $cap = is_network_admin() ? 'manage_network_options' : 'edit_posts';
-        add_menu_page(__('Site Toolkit', 'clearyvo-media-cleanup'), __('Site Toolkit', 'clearyvo-media-cleanup'), $cap, self::SLUG, [__CLASS__, 'render'], self::icon('hub'), 80);
-        add_submenu_page(self::SLUG, __('Site Toolkit', 'clearyvo-media-cleanup'), __('Site health', 'clearyvo-media-cleanup'), $cap, self::SLUG, [__CLASS__, 'render']);
+        if (self::show('site')) {
+            $cap = self::hub('site')['cap'];
+            add_menu_page(__('Site Toolkit', 'clearyvo-media-cleanup'), __('Site Toolkit', 'clearyvo-media-cleanup'), $cap, self::SLUG, [__CLASS__, 'render'], self::icon('hub'), 80);
+            add_submenu_page(self::SLUG, __('Site Toolkit', 'clearyvo-media-cleanup'), __('Site health', 'clearyvo-media-cleanup'), $cap, self::SLUG, [__CLASS__, 'render']);
+        }
+        // Family 3.5: the Store Toolkit menu (WooCommerce checkers), right after the WooCommerce menu. Not in the network
+        // admin: WooCommerce has no network screens.
+        if (self::show('woo') && !is_network_admin()) {
+            $h = self::hub('woo');
+            add_menu_page(__('Store Toolkit', 'clearyvo-media-cleanup'), __('Store Toolkit', 'clearyvo-media-cleanup'), $h['cap'], $h['slug'], [__CLASS__, 'render_store'], self::icon('storetoolkit'), $h['position']);
+            add_submenu_page($h['slug'], __('Store Toolkit', 'clearyvo-media-cleanup'), __('Store health', 'clearyvo-media-cleanup'), $h['cap'], $h['slug'], [__CLASS__, 'render_store']);
+        }
     }
 
-    /** Site health first, then the tools in the family's order, then the rest (Modules, settings). */
+    /** Site health first, then the tools in the family's order, then the rest (Modules, settings). Family 3.5: every hub's menu. */
     static function order() {
         global $submenu;
-        if (!self::show()) return;
-        // Tools of family 1.0/1.1 that keep their own menu elsewhere (e.g. under Media) get a link in the hub too.
-        foreach (self::tools() as $t) {
-            if (!empty($t['own_menu']) && !empty($t['url'])) add_submenu_page(self::SLUG, (string) ($t['name'] ?? ''), (string) ($t['menu'] ?? ($t['name'] ?? '')), (string) ($t['cap'] ?? 'manage_options'), (string) $t['url']);
+        if (self::show('site')) {
+            // Tools of family 1.0/1.1 that keep their own menu elsewhere (e.g. under Media) get a link in the hub too.
+            foreach (self::tools() as $t) {
+                if (!empty($t['own_menu']) && !empty($t['url'])) add_submenu_page(self::SLUG, (string) ($t['name'] ?? ''), (string) ($t['menu'] ?? ($t['name'] ?? '')), (string) ($t['cap'] ?? 'manage_options'), (string) $t['url']);
+            }
+            if (!empty($submenu[self::LEGACY_SLUG])) {   // pages of older checkers registered under the old menu slug
+                foreach ($submenu[self::LEGACY_SLUG] as $item) if (($item[2] ?? '') !== self::LEGACY_SLUG) $submenu[self::SLUG][] = $item;
+                unset($submenu[self::LEGACY_SLUG]);
+            }
         }
-        if (!empty($submenu[self::LEGACY_SLUG])) {   // pages of older checkers registered under the old menu slug
-            foreach ($submenu[self::LEGACY_SLUG] as $item) if (($item[2] ?? '') !== self::LEGACY_SLUG) $submenu[self::SLUG][] = $item;
-            unset($submenu[self::LEGACY_SLUG]);
+        $pos = [];
+        foreach (self::hubs() as $h) $pos[$h['slug']] = 0;
+        foreach (self::catalog() as $id => $c) { if (!empty($c['retired'])) continue; if (!isset($pos[$c['page']])) $pos[$c['page']] = $c['order']; $t = self::tools()[$id] ?? null; if ($t && !empty($t['url'])) $pos[$t['url']] = $c['order']; }
+        foreach (self::hubs() as $key => $h) {
+            $slug = $h['slug'];
+            if (!self::show($key) || empty($submenu[$slug])) { WPSiteChecker_Family_Menu::build($key); continue; }
+            $seen = [];
+            $submenu[$slug] = array_values(array_filter($submenu[$slug], function ($i) use (&$seen) { $k = $i[2] ?? ''; if (isset($seen[$k])) return false; $seen[$k] = 1; return true; }));   // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- only the hub's own submenu.
+            usort($submenu[$slug], function ($a, $b) use ($pos) { return ($pos[$a[2]] ?? 900) <=> ($pos[$b[2]] ?? 900); });
+            WPSiteChecker_Family_Menu::build($key);   // groups and tabs (family 3.0)
         }
-        if (empty($submenu[self::SLUG])) return;
-        $pos = [self::SLUG => 0];
-        foreach (self::catalog() as $id => $c) { if (!empty($c['retired'])) continue; if ($c['page'] !== self::SLUG) $pos[$c['page']] = $c['order']; $t = self::tools()[$id] ?? null; if ($t && !empty($t['url'])) $pos[$t['url']] = $c['order']; }
-        $seen = [];
-        $submenu[self::SLUG] = array_values(array_filter($submenu[self::SLUG], function ($i) use (&$seen) { $k = $i[2] ?? ''; if (isset($seen[$k])) return false; $seen[$k] = 1; return true; }));
-        usort($submenu[self::SLUG], function ($a, $b) use ($pos) { return ($pos[$a[2]] ?? 900) <=> ($pos[$b[2]] ?? 900); });
     }
 
     // ---- site health: one gauge from the headline numbers of every active checker --------------------------
 
     /** Each tool adds one row: ['id'=>, 'score'=>0..100 or null (not checked yet), 'ts'=>time of its last check, 'headline'=>'3 broken links', 'todo'=>'', 'why'=>'', 'url'=>admin page]. */
     static function health_rows() {
-        $rows = []; foreach ((array) apply_filters('wpsitechecker_health', []) as $r) if (is_array($r) && !empty($r['id'])) $rows[$r['id']] = $r;
-        return $rows;
+        return WPSiteChecker_Family_Health::rows();   // sanitised (family 3.0): garbage from other plugins cannot break the page
     }
 
-    static function health_color($score) { return $score >= 80 ? '#16a34a' : ($score >= 50 ? '#eab308' : '#dc2626'); }
+    /** Colour of a score: the kit's tones (good >= 90, fair >= 60, poor), one threshold set for the whole family. */
+    static function health_color($score) { return WPSiteChecker_UI::score_color($score); }
 
     /** Colour on the health scale (red - orange - yellow - lime - green) for a value 0..100. */
     static function scale_color($v) {
@@ -613,11 +1268,12 @@ final class WPSiteChecker_Family {
     }
 
     /** The dial: 270 degree scale, smooth colour arc, ticks, glowing needle. The page script sweeps it up from 0; without JS it is drawn at its final value. */
-    static function gauge_svg($score, $word) {
+    static function gauge_svg($score, $word, $hub = 'site') {
+        $label = $hub === 'woo' ? __('Store health', 'clearyvo-media-cleanup') : __('Site health', 'clearyvo-media-cleanup');
         $cx = 150; $cy = 138; $R = 112; $n = 60; $gap = 1.1; $span = 270 / $n;
         $P = function ($ang, $r) use ($cx, $cy) { $a = deg2rad($ang); return [round($cx + $r * cos($a), 2), round($cy + $r * sin($a), 2)]; };
         $arc = function ($a0, $a1, $r) use ($P) { $p0 = $P($a0, $r); $p1 = $P($a1, $r); return 'M' . $p0[0] . ' ' . $p0[1] . ' A' . $r . ' ' . $r . ' 0 0 1 ' . $p1[0] . ' ' . $p1[1]; };
-        $h = '<svg viewBox="0 0 300 252" class="wpsc-gauge" data-score="' . ($score === null ? '' : (int) $score) . '" role="img" aria-label="' . esc_attr(sprintf(/* translators: %s: value */ __('Site health: %s', 'clearyvo-media-cleanup'), $score === null ? $word : $score . ' / 100')) . '">'
+        $h = '<svg viewBox="0 0 300 252" class="wpsc-gauge" data-score="' . ($score === null ? '' : (int) $score) . '" role="img" aria-label="' . esc_attr($label . ': ' . ($score === null ? $word : $score . ' / 100')) . '">'
             . '<defs><filter id="wpscGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>'
             . '<radialGradient id="wpscHub" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#334155"/><stop offset="1" stop-color="#0b1220"/></radialGradient></defs>'
             . '<path d="' . $arc(135, 405 - 0.01, $R + 11) . '" stroke="#1e293b" stroke-width="1" fill="none"/>'
@@ -640,7 +1296,7 @@ final class WPSiteChecker_Family {
         $h .= '<g class="needle" style="transform:rotate(' . $rot . 'deg);transform-origin:' . $cx . 'px ' . $cy . 'px"><g transform="translate(' . $cx . ' ' . $cy . ')" filter="url(#wpscGlow)"><path d="M-3.6 6 L0 -' . ($R - 18) . ' L3.6 6 Z" fill="#f8fafc"/></g></g>'
             . '<circle cx="' . $cx . '" cy="' . $cy . '" r="15" fill="url(#wpscHub)" stroke="#475569" stroke-width="1.5"/><circle cx="' . $cx . '" cy="' . $cy . '" r="5" fill="#f8fafc"/>'
             . '<text class="num" x="' . $cx . '" y="' . ($cy + 78) . '" text-anchor="middle">' . ($score === null ? '–' : (int) $score) . '</text>'
-            . '<text class="of" x="' . $cx . '" y="' . ($cy + 98) . '" text-anchor="middle">' . esc_html__('SITE HEALTH', 'clearyvo-media-cleanup') . '</text></svg>';
+            . '<text class="of" x="' . $cx . '" y="' . ($cy + 98) . '" text-anchor="middle">' . esc_html($hub === 'woo' ? __('STORE HEALTH', 'clearyvo-media-cleanup') : __('SITE HEALTH', 'clearyvo-media-cleanup')) . '</text></svg>';
         return $h;
     }
 
@@ -650,33 +1306,60 @@ final class WPSiteChecker_Family {
         return '<a class="button button-small wpsc-pro" href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener" title="' . esc_attr(implode(' · ', $c['pro'])) . '">' . esc_html__('Pro', 'clearyvo-media-cleanup') . '</a>';
     }
 
+    /** Site health as one block of HTML (gauge, rows, "How is the score calculated?", "Fix these first"); kept for older callers. */
     static function health_panel() {
-        $got = self::health_rows(); $tools = self::tools(); $cat = self::checkers(); $by = self::plugin_files(); $core = self::core_active();
+        $d = self::health_parts();
+        $how = '<details class="how"><summary>' . esc_html__('How is the score calculated?', 'clearyvo-media-cleanup') . '</summary><ul>';
+        foreach ($d['how'] as $line) $how .= '<li>' . esc_html($line) . '</li>';
+        $how .= '</ul></details>';
+        return self::fill_panel($d, $how);
+    }
+
+    /**
+     * The dial panel with "Fix these first" at the top of its right column (family 3.1: next to the dial on wide
+     * screens, directly under it on phones, above the long checker list) and the optional "how" block.
+     */
+    private static function fill_panel(array $d, $how = '') {
+        $fix = $d['issues'] ? '<div class="wpsc-fix">' . WPSiteChecker_Family_Health::fix_list_html($d['issues']) . '</div>' : '';
+        return str_replace(['<!--fix-->', '<!--how-->'], [$fix, $how], $d['panel']);
+    }
+
+    /**
+     * The parts of the Site health screen: 'panel' (gauge + rows, escaped HTML with an <!--how--> slot), 'issues'
+     * ("Fix these first"), 'how' (plain lines explaining the score).
+     */
+    private static function health_parts($hub = 'site') {
+        $got = self::health_rows(); $tools = self::tools(); $cat = self::hub_checkers($hub); $by = self::plugin_files(); $core = $hub === 'site' && self::core_active();
         $rows = []; $scores = []; $off = 0; $missing = [];
         foreach ($cat as $id => $c) {
+            if (!WPSiteChecker_Family_Health::requirements_met($id)) continue;   // e.g. WooCommerce checkers without WooCommerce
             list($st) = self::state($id, $by);
             if ($st !== 'on') { if ($st === 'off') $off++; elseif (!empty($c['folder'])) $missing[$id] = $st; continue; }
-            $r = $got[$id] ?? ['id' => $id, 'score' => null];
+            $r = $got[$id] ?? ['id' => $id, 'score' => null, 'headline' => '', 'todo' => '', 'why' => '', 'url' => '', 'ts' => 0];
             $rows[$id] = $r;
-            if (isset($r['score']) && $r['score'] !== null) $scores[] = max(0, min(100, (int) $r['score']));
+            if (isset($r['score']) && $r['score'] !== null && WPSiteChecker_Family_Health::in_site_score($id, $r)) $scores[] = $r['score'];
         }
-        $n = count($scores); $total = count($rows);
+        $n = count($scores); $total = count(array_filter(array_keys($rows), function ($id) use ($rows) { return WPSiteChecker_Family_Health::in_site_score($id, $rows[$id]); }));
         $overall = $n ? (int) round(array_sum($scores) / $n) : null;
         $col = $overall === null ? '#94a3b8' : self::health_color($overall);
-        $word = $overall === null ? __('Not checked yet', 'clearyvo-media-cleanup') : ($overall >= 80 ? __('Healthy', 'clearyvo-media-cleanup') : ($overall >= 50 ? __('Needs attention', 'clearyvo-media-cleanup') : __('Needs work', 'clearyvo-media-cleanup')));
+        $tone = WPSiteChecker_UI::score_tone($overall);   // one threshold set: good >= 90, fair >= 60, poor
+        $word = $tone === 'none' ? __('Not checked yet', 'clearyvo-media-cleanup') : ($tone === 'good' ? __('Healthy', 'clearyvo-media-cleanup') : ($tone === 'fair' ? __('Needs attention', 'clearyvo-media-cleanup') : __('Needs work', 'clearyvo-media-cleanup')));
         $url_of = function ($id) use ($rows, $tools, $cat) { $r = $rows[$id]; return self::admin_url(!empty($r['url']) ? $r['url'] : (!empty($tools[$id]['url']) ? $tools[$id]['url'] : 'admin.php?page=' . $cat[$id]['page'])); };
+        $reporting = [];
+        foreach ($rows as $id => $r) if (isset($got[$id])) $reporting[$id] = $r + ['admin_url' => $url_of($id)];
+        $issues = WPSiteChecker_Family_Health::issues($reporting, 10);
         $list = '';
-        foreach (self::groups() as $g => $gname) {
+        foreach (self::hub_groups($hub) as $g => $gname) {
             $items = '';
             foreach ($rows as $id => $r) {
                 $c = $cat[$id]; if ($c['group'] !== $g) continue;
                 $rep = isset($got[$id]); $sc = $r['score'] ?? null;
-                $bar = !$rep ? '<span class="nb">' . esc_html__('Update needed', 'clearyvo-media-cleanup') . '</span>' : ($sc === null ? '<span class="nb">' . esc_html__('Not checked yet', 'clearyvo-media-cleanup') . '</span>'
-                    : '<span class="bar"><i style="width:' . (int) $sc . '%;background:' . self::health_color($sc) . '"></i></span><b style="color:' . self::health_color($sc) . '">' . (int) $sc . '</b>');
+                $bar = !$rep ? '<span class="nb">' . esc_html__('Update needed', 'clearyvo-media-cleanup') . '</span>' : ($sc === null ? WPSiteChecker_UI::score_html(null)
+                    : '<span class="bar" aria-hidden="true"><i style="width:' . (int) $sc . '%;background:' . self::health_color($sc) . '"></i></span>' . WPSiteChecker_UI::score_html($sc));
                 $age = !empty($r['ts']) ? WPSiteChecker_Family::ago((int) $r['ts']) : '';
                 $stale = !empty($r['ts']) && time() - (int) $r['ts'] > 30 * DAY_IN_SECONDS;
-                $sub = !$rep ? __('This version of the plugin does not report to Site health yet. Update it to see its score here.', 'clearyvo-media-cleanup') : (string) ($r['headline'] ?? '') . ($age ? ' · ' . sprintf($stale ? /* translators: %s: value */ __('checked %s ago (outdated)', 'clearyvo-media-cleanup') : /* translators: %s: value */ __('checked %s ago', 'clearyvo-media-cleanup'), $age) : '');
-                $btn = '<a class="button button-small" href="' . esc_url($url_of($id)) . '">' . esc_html($sc === null && $rep ? __('Run check', 'clearyvo-media-cleanup') : __('Open', 'clearyvo-media-cleanup')) . '</a>' . self::health_pro($id, $c);
+                $sub = !$rep ? ($hub === 'woo' ? __('This version of the plugin does not report to Store health yet. Update it to see its score here.', 'clearyvo-media-cleanup') : __('This version of the plugin does not report to Site health yet. Update it to see its score here.', 'clearyvo-media-cleanup')) : (string) ($r['headline'] ?? '') . ($age ? ' · ' . sprintf($stale ? /* translators: %s: value */ __('checked %s ago (outdated)', 'clearyvo-media-cleanup') : /* translators: %s: value */ __('checked %s ago', 'clearyvo-media-cleanup'), $age) : '');
+                $btn = '<a class="button button-small" href="' . esc_url($url_of($id)) . '">' . esc_html($sc === null && $rep ? __('Run check', 'clearyvo-media-cleanup') : __('Open', 'clearyvo-media-cleanup')) . '<span class="screen-reader-text"> ' . esc_html($c['name']) . '</span></a>' . self::health_pro($id, $c);
                 $todo = $rep && !empty($r['todo']) ? '<span class="td">&rarr; ' . esc_html($r['todo']) . '</span>' : '';
                 $items .= '<li>' . self::logo($id, 26) . '<div class="t"><strong>' . esc_html($c['name']) . '</strong><span>' . esc_html($sub) . '</span>' . $todo . '</div><div class="s">' . $bar . '</div><div class="a">' . $btn . '</div></li>';
             }
@@ -684,8 +1367,10 @@ final class WPSiteChecker_Family {
         }
         // "Start here": the weakest checked tool with something to do, else the first tool that has not been run
         $start = null; $low = 101;
-        foreach ($rows as $id => $r) { if (empty($got[$id])) continue; if ($r['score'] !== null && !empty($r['todo']) && $r['score'] < $low) { $low = (int) $r['score']; $start = $id; } }
-        if ($start === null) foreach ($rows as $id => $r) { if (!empty($got[$id]) && $r['score'] === null && !empty($r['todo'])) { $start = $id; break; } }
+        // Checkers outside the site score (Site Handbook's readiness checklist) are never the place to start.
+        $eligible = function ($id) use ($rows, $got) { return !empty($got[$id]) && WPSiteChecker_Family_Health::in_site_score($id, $rows[$id]); };
+        foreach ($rows as $id => $r) { if (!$eligible($id)) continue; if ($r['score'] !== null && !empty($r['todo']) && $r['score'] < $low) { $low = (int) $r['score']; $start = $id; } }
+        if ($start === null) foreach ($rows as $id => $r) { if ($eligible($id) && $r['score'] === null && !empty($r['todo'])) { $start = $id; break; } }
         $cov = $total ? sprintf(/* translators: %1$d: number, %2$d: number */ __('%1$d of %2$d checkers checked', 'clearyvo-media-cleanup'), $n, $total) : '';
         if ($start !== null) $st = '<div class="start"><small>' . esc_html__('START HERE', 'clearyvo-media-cleanup') . '</small><b>' . esc_html($cat[$start]['name']) . '</b><span>' . esc_html((string) ($rows[$start]['headline'] ?? '')) . '</span><a class="button button-primary" href="' . esc_url($url_of($start)) . '">' . esc_html((string) $rows[$start]['todo']) . '</a></div>';
         elseif ($n) $st = '<div class="start ok"><small>' . esc_html__('ALL CLEAR', 'clearyvo-media-cleanup') . '</small><span>' . esc_html__('Nothing to do right now. Run the checks again after you add or change content.', 'clearyvo-media-cleanup') . '</span></div>';
@@ -693,52 +1378,193 @@ final class WPSiteChecker_Family {
         $more = '';
         if ($core && $off) {
             $more = '<p class="more">' . esc_html(sprintf(/* translators: %d: number */ _n('%d checker is switched off.', '%d checkers are switched off.', $off, 'clearyvo-media-cleanup'), $off)) . ' <a href="' . esc_url(admin_url('admin.php?page=wp-sitechecker-modules')) . '">' . esc_html__('Manage modules', 'clearyvo-media-cleanup') . '</a></p>';
+        } elseif (!$core && self::hub_running($hub)) {
+            // Family 3.4: the hub installs the missing checkers (one click on its Modules screen; family 3.5: the Store
+            // Toolkit's Checkers screen for WooCommerce checkers).
+            $n_missing = count(array_filter($missing, function ($s) { return $s === 'missing'; }));
+            $n_inactive = count($missing) - $n_missing;
+            $parts = [];
+            /* translators: %d: number */
+            if ($n_inactive) $parts[] = sprintf(_n('%d checker is installed but not active.', '%d checkers are installed but not active.', $n_inactive, 'clearyvo-media-cleanup'), $n_inactive);
+            /* translators: %d: number */
+            if ($n_missing) $parts[] = sprintf(_n('%d more free checker is available.', '%d more free checkers are available.', $n_missing, 'clearyvo-media-cleanup'), $n_missing);
+            if ($parts && current_user_can('activate_plugins')) $more = '<p class="more">' . esc_html(implode(' ', $parts)) . ' <a href="' . esc_url(self::admin_url('admin.php?page=' . self::hub($hub)['modules'])) . '">' . esc_html__('Manage checkers', 'clearyvo-media-cleanup') . '</a></p>';
         } elseif (!$core) {
             $chips = '';
             foreach ($missing as $id => $stt) { $c = $cat[$id]; $chips .= '<span class="chip">' . self::logo($id, 18) . ' ' . esc_html($c['name']) . ($stt === 'installed' ? ' · ' . esc_html__('inactive', 'clearyvo-media-cleanup') : '') . '</span>'; }
-            $more = '<div class="more"><p><strong>' . esc_html__('All checkers in one plugin', 'clearyvo-media-cleanup') . '</strong> ' . esc_html__('Site Toolkit has every checker of the family as a module, plus font, admin speed, security, SSL, indexing, schema, hosting, error log and cron checks.', 'clearyvo-media-cleanup') . ' ' . self::goto_button('sitechecker', true, $by) . '</p>' . ($chips ? '<p class="chips">' . $chips . '</p>' : '') . '</div>';
+            $pitch = $hub === 'woo'
+                ? __('Store Toolkit gives your Clearyvo checkers for WooCommerce one menu and one Store health score, and installs any other free store checker with one click.', 'clearyvo-media-cleanup')
+                : __('Site Toolkit gives your Clearyvo checkers one menu and one Site health score, and installs any other free checker with one click.', 'clearyvo-media-cleanup');
+            $more = '<div class="more"><p><strong>' . esc_html__('All checkers in one place', 'clearyvo-media-cleanup') . '</strong> ' . esc_html($pitch) . ' ' . self::goto_button(self::hub($hub)['id'], true, $by) . '</p>' . ($chips ? '<p class="chips">' . $chips . '</p>' : '') . '</div>';
         }
-        $how = '<details class="how"><summary>' . esc_html__('How is the score calculated?', 'clearyvo-media-cleanup') . '</summary><ul>';
-        foreach ($rows as $id => $r) if (!empty($r['why'])) $how .= '<li><b>' . esc_html($cat[$id]['name']) . ':</b> ' . esc_html($r['why']) . '</li>';
-        $how .= '</ul><p>' . esc_html__('The big number is the average of the checkers that have been run, each weighted equally. Checkers that are switched off, not installed or not run yet are left out, so the dial only covers what was actually measured.', 'clearyvo-media-cleanup') . '</p></details>';
+        $how = [];
+        foreach ($rows as $id => $r) if (!empty($r['why'])) $how[] = $cat[$id]['name'] . ': ' . $r['why'];
+        $how[] = __('The big number is the average of the checkers that have been run, each weighted equally. Checkers that are switched off, not installed or not run yet are left out, so the dial only covers what was actually measured.', 'clearyvo-media-cleanup');
+        $how[] = __('Every score in the family reads the same way: 90 or more is good, 60 to 89 needs attention, below 60 needs work.', 'clearyvo-media-cleanup');
         $note = $n === 0 ? __('Open a checker and run it to see how your site is doing.', 'clearyvo-media-cleanup')
             : sprintf(/* translators: %1$d: number, %2$d: number */ __('Based on %1$d of %2$d active checkers. The score only covers what they have checked so far.', 'clearyvo-media-cleanup'), $n, $total);
         $vars = $col !== '' && preg_match('/^#[0-9a-f]{6}$/i', $col) ? ' style="--wpsc-col:' . $col . ';--wpsc-col-a:' . $col . '26;--wpsc-col-b:' . $col . '1f;--wpsc-col-c:' . $col . '55"' : '';
-        return '<div class="wpsc-health"' . $vars . '><div class="gw">' . self::gauge_svg($overall, $word) . '<div class="verdict">' . esc_html($word) . '</div><div class="cov">' . esc_html($cov) . '</div>' . $st . '</div><div class="rows"><h2 style="margin:0 0 6px;font-size:15px">' . esc_html__('Site health', 'clearyvo-media-cleanup') . '</h2><ul>' . ($list !== '' ? $list : '<li>' . esc_html__('No checker is active.', 'clearyvo-media-cleanup') . '</li>') . '</ul><p class="note">' . esc_html($note) . '</p>' . $more . $how . '</div></div>';
+        $panel = '<div class="wpsc-health"' . $vars . '><div class="gw">' . self::gauge_svg($overall, $word, $hub) . '<div class="verdict">' . esc_html($word) . '</div><div class="cov">' . esc_html($cov) . '</div>' . $st . '</div><div class="rows"><!--fix--><h2 class="wpsc-rows-title" style="margin:0 0 6px;font-size:15px">' . esc_html__('Checkers', 'clearyvo-media-cleanup') . '</h2><ul>' . ($list !== '' ? $list : '<li>' . esc_html__('No checker is active.', 'clearyvo-media-cleanup') . '</li>') . '</ul><p class="note">' . esc_html($note) . '</p>' . $more . '<!--how--></div></div>';
+        return ['panel' => $panel, 'issues' => $issues, 'how' => $how, 'active' => count($rows)];
     }
 
     /** Free or Pro, in one line, for the dashboard header. */
     private static function edition_line() {
+        $own = apply_filters('wpsitechecker_edition_line', null);   // family 3.4: the product supplies its own line (HTML from escaped parts)
+        if (is_string($own)) return wp_kses($own, self::allowed_html());
+        return self::edition_line_default();
+    }
+
+    /** The family's own edition line. */
+    private static function edition_line_default() {
         if (self::pro_full()) return '<span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active: every Pro feature is on.', 'clearyvo-media-cleanup');
         if (self::pro_active()) {
             $names = implode(' + ', (array) apply_filters('wpsitechecker_pro_names', []));
             /* translators: %s: names of the active Pro packages */
-            return '<span class="wpsc-pro-tag">Pro</span> ' . esc_html(sprintf(__('%s is active.', 'clearyvo-media-cleanup'), $names !== '' ? $names : 'Pro')) . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('Clearyvo Pro', 'clearyvo-media-cleanup') . '</a> ' . esc_html__('adds the Pro features of every other checker, alerts by email and white-label reports.', 'clearyvo-media-cleanup');
+            return '<span class="wpsc-pro-tag">Pro</span> ' . esc_html(sprintf(__('%s is active.', 'clearyvo-media-cleanup'), $names !== '' ? $names : 'Pro')) . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('Clearyvo Pro', 'clearyvo-media-cleanup') . '</a> ' . esc_html__('adds email alerts, a weekly site health summary and Pro features of several other checkers; it has its own license.', 'clearyvo-media-cleanup');
         }
-        return esc_html__('Free edition.', 'clearyvo-media-cleanup') . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('Clearyvo Pro', 'clearyvo-media-cleanup') . '</a> ' . esc_html__('adds image optimisation (WebP, AVIF, compression), AI ALT texts, alerts by email and white-label reports, for every checker, with one license.', 'clearyvo-media-cleanup');
+        return esc_html__('Free edition.', 'clearyvo-media-cleanup') . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('Clearyvo Pro', 'clearyvo-media-cleanup') . '</a> ' . esc_html__('adds email alerts, a weekly site health summary and Pro features of several checkers. Image optimisation and AI ALT texts come with the separate add-ons Media Cleanup Pro and Clearyvo SEO Pro.', 'clearyvo-media-cleanup');
     }
 
-    static function render() {
-        $ver = self::core_active() ? CVSC_VERSION : '';
-        echo '<div class="wrap"><h1>' . self::logo('hub', 34) . ' ' . esc_html__('Site Toolkit', 'clearyvo-media-cleanup') . ($ver ? ' <small>' . esc_html($ver) . '</small>' : '') . '</h1>';   // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
-        if (!current_user_can('manage_options')) {
-            // Site health and most checkers are for administrators; list only the pages this user may open.
-            global $submenu;
-            $li = '';
-            foreach ((array) ($submenu[self::SLUG] ?? []) as $item) {
-                if (($item[2] ?? '') === self::SLUG || empty($item[1]) || !current_user_can($item[1])) continue;
-                $li .= '<li><a href="' . esc_url(self::admin_url('admin.php?page=' . $item[2])) . '">' . esc_html(wp_strip_all_tags((string) $item[0])) . '</a></li>';
-            }
-            self::out('<p>' . esc_html__('Site health and most checkers are for administrators.', 'clearyvo-media-cleanup') . '</p>' . ($li ? '<ul style="list-style:disc;margin-left:20px">' . $li . '</ul>' : ''));
-            echo '</div>';
+    /**
+     * Family 3.4: the Pro box of the hub's Site health (fixed place: after the results, directly above How it works).
+     * Clearyvo Pro on: green confirmation; a Pro package of one checker: what Clearyvo Pro adds on top; else the list.
+     */
+    static function hub_pro_box() {
+        // The product's own edition line (filter wpsitechecker_edition_line, e.g. Clearyvo Pro 2.0: what exactly is on) wins
+        // over the family's generic "every Pro feature is on".
+        $own = apply_filters('wpsitechecker_edition_line', null);
+        $own = is_string($own) ? trim((string) preg_replace('#^\s*<span class="wpsc-pro-tag">Pro</span>\s*#', '', wp_kses($own, self::allowed_html()))) : null;
+        if (self::pro_full()) {
+            if ($own !== null && $own !== '') return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active', 'clearyvo-media-cleanup') . '</h3><p style="margin:0">' . $own . '</p></div>';
+            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active: every Pro feature is on', 'clearyvo-media-cleanup') . '</h3></div>';
+        }
+        if (self::pro_hidden('hub')) return '';   // "Hide for 30 days" (per user)
+        $li = '';
+        $points = (array) apply_filters('wpsitechecker_hub_pro_points', [
+            __('Email alerts: new vulnerabilities and closed plugins, certificates and renewals about to expire, new fatal errors, new broken links', 'clearyvo-media-cleanup'),
+            __('A weekly Site health summary by email', 'clearyvo-media-cleanup'),
+            __('Every site checker in one plugin, with one licence, updates and support', 'clearyvo-media-cleanup'),
+        ]);
+        foreach ($points as $f) if (is_scalar($f)) $li .= '<li>' . esc_html((string) $f) . '</li>';
+        $lead = ($own !== null && $own !== '') ? '<p style="margin:0 0 6px">' . $own . '</p>' : (self::pro_active() ? '<p style="margin:0 0 6px">' . self::edition_line() . '</p>' : '');
+        $hide = self::pro_hide_html('hub', __('the Pro box of Site health', 'clearyvo-media-cleanup'));
+        return '<div class="wpsc-probox' . ($hide !== '' ? ' has-hide' : '') . '" data-cvf-pro="hub"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('What Clearyvo Pro adds', 'clearyvo-media-cleanup') . '</h3>' . $lead . '<ul>' . $li . '</ul>'
+            . '<p style="margin:0">' . esc_html__('Every checker works without it. Media Cleanup Pro and Clearyvo SEO Pro are separate add-ons with their own license.', 'clearyvo-media-cleanup') . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('See the Pro plans', 'clearyvo-media-cleanup') . '<span class="screen-reader-text"> ' . esc_html__('(opens in a new tab)', 'clearyvo-media-cleanup') . '</span></a></p>' . $hide . '</div>';
+    }
+
+    /**
+     * Family 3.6: the Pro box of Store health (fixed place, as on Site health): Clearyvo Store Pro, the paid add-on of the
+     * store checkers. Store Pro running: green confirmation. Else its catalog bullets (Store Speed Test's Pro list) and the
+     * shop link, with "Hide for 30 days". Clearyvo Pro does not include it (own product, own licence).
+     */
+    static function store_pro_box() {
+        $c = self::catalog()['storespeed'] ?? [];
+        $li = '';
+        foreach ((array) ($c['pro'] ?? []) as $f) if (is_scalar($f)) $li .= '<li>' . esc_html((string) $f) . '</li>';
+        if (self::store_pro_active()) {
+            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Store Pro is active: its features are on', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul></div>';
+        }
+        if (self::pro_hidden('storehub')) return '';   // "Hide for 30 days" (per user)
+        $hide = self::pro_hide_html('storehub', __('the Pro box of Store health', 'clearyvo-media-cleanup'));
+        return '<div class="wpsc-probox' . ($hide !== '' ? ' has-hide' : '') . '" data-cvf-pro="storehub"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('What Clearyvo Store Pro adds', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul>'
+            . '<p style="margin:0">' . esc_html__('Every store checker works without it. Clearyvo Store Pro is a separate add-on with its own license; Clearyvo Pro does not include it.', 'clearyvo-media-cleanup') . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('See the Pro plans', 'clearyvo-media-cleanup') . '<span class="screen-reader-text"> ' . esc_html__('(opens in a new tab)', 'clearyvo-media-cleanup') . '</span></a></p>' . $hide . '</div>';
+    }
+
+    /** Family 3.6: Clearyvo Store Pro runs (it declares itself as the paid product clearyvo-store-pro). */
+    static function store_pro_active() { return defined('CVSP_VERSION') || isset(self::products()['clearyvo-store-pro']); }
+
+    /**
+     * Family 3.5: a small card that points to the other hub, when both hub plugins run (Site Toolkit and Store Toolkit).
+     * No upsell: both are free, and the card only appears when the other one is already installed and active.
+     */
+    static function hub_crosslink($hub) {
+        if (!self::hub_active() || !self::store_hub_active()) return '';
+        $other = $hub === 'woo' ? 'site' : 'woo';
+        $h = self::hub($other);
+        if (!current_user_can($h['cap'])) return '';
+        $text = $other === 'woo'
+            ? __('The WooCommerce checkers have their own menu and Store health score.', 'clearyvo-media-cleanup')
+            : __('The checkers of the whole site have their own menu and Site health score.', 'clearyvo-media-cleanup');
+        $name = $other === 'woo' ? __('Clearyvo Store Toolkit', 'clearyvo-media-cleanup') : __('Clearyvo Site Toolkit', 'clearyvo-media-cleanup');
+        $open = $other === 'woo' ? __('Open Store Toolkit', 'clearyvo-media-cleanup') : __('Open Site Toolkit', 'clearyvo-media-cleanup');
+        return '<div class="cvf-hub-link">' . self::logo($h['id'], 28) . '<p><strong>' . esc_html($name) . '</strong> <span>' . esc_html($text) . '</span></p>'
+            . '<a class="button button-small" href="' . esc_url(self::admin_url('admin.php?page=' . $h['slug'])) . '">' . esc_html($open) . '</a></div>';
+    }
+
+    static function render() { self::render_hub('site'); }
+
+    /** Family 3.5: Store health, the score page of the Store Toolkit menu. */
+    static function render_store() { self::render_hub('woo'); }
+
+    /**
+     * The score page of a hub: Site health (site) or Store health (woo).
+     *
+     * @param string $hub Hub key.
+     */
+    static function render_hub($hub = 'site') {
+        $woo = $hub === 'woo';
+        if ($woo) {
+            $ver = defined('WPSITECHECKER_STORE_HUB_VERSION') ? (string) WPSITECHECKER_STORE_HUB_VERSION : '';
+            WPSiteChecker_UI::page_open('storetoolkit', [
+                'title'        => __('Store Toolkit', 'clearyvo-media-cleanup'),
+                'version'      => $ver,
+                'show_version' => $ver !== '',
+                'edition'      => 'Free',
+                'intro'        => __('Your WooCommerce store checks in one place: one score, what to fix first, and every store checker with its own result.', 'clearyvo-media-cleanup'),
+            ]);
+        } else {
+            $host = self::host();
+            $ver = $host['version'];
+            WPSiteChecker_UI::page_open('sitechecker', [
+                'title'        => $host['name'] !== '' && $host['name'] !== 'Site Toolkit' ? $host['name'] : __('Site Toolkit', 'clearyvo-media-cleanup'),
+                'version'      => $ver,
+                'show_version' => $ver !== '',
+                'edition'      => self::pro_full() ? 'Pro' : 'Free',
+                'intro'        => __('Your site checks in one place: one score, what to fix first, and every checker with its own result.', 'clearyvo-media-cleanup'),
+            ]);
+        }
+        if ($woo && !self::hub_ready('woo')) {
+            // Store Toolkit without WooCommerce: say what is missing, nothing else (no fatal, no empty dial).
+            WPSiteChecker_UI::empty_state([
+                'title' => __('Store Toolkit needs WooCommerce', 'clearyvo-media-cleanup'),
+                'text'  => __('Its checkers check a WooCommerce store. Install and activate WooCommerce, then come back here for your Store health score.', 'clearyvo-media-cleanup'),
+            ]);
+            do_action('wpsitechecker_store_needs_woocommerce');
+            WPSiteChecker_UI::page_close(false);
             return;
         }
-        do_action('wpsitechecker_dashboard_notices');
-        self::out('<p>' . esc_html__('Your site checks in one place.', 'clearyvo-media-cleanup') . ' ' . self::edition_line() . '</p>');
-        echo self::health_panel(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts in health_panel(); SVG markup that wp_kses() would remove.
-
-        do_action('wpsitechecker_dashboard_after');
-        if (self::products() && class_exists('WPSiteChecker_Family_License')) { echo '<div class="wpsitechecker">'; WPSiteChecker_Family_License::box(); echo '</div>'; }
-        echo '</div>';
+        $full_cap = $woo ? 'manage_woocommerce' : 'manage_options';
+        if (!current_user_can($full_cap)) {
+            // Site health and most checkers are for administrators; list only the pages this user may open.
+            $li = '';
+            foreach (WPSiteChecker_Family_Menu::full_submenu($hub) as $item) {
+                if (($item[2] ?? '') === self::hub($hub)['slug'] || empty($item[1]) || !current_user_can($item[1])) continue;
+                $li .= '<li><a href="' . esc_url(self::admin_url('admin.php?page=' . $item[2])) . '">' . esc_html(wp_strip_all_tags((string) $item[0])) . '</a></li>';
+            }
+            WPSiteChecker_UI::panel_open(['title' => __('Your checkers', 'clearyvo-media-cleanup'), 'text' => $woo ? __('Store health is for store managers and administrators.', 'clearyvo-media-cleanup') : __('Site health and most checkers are for administrators.', 'clearyvo-media-cleanup')]);
+            if ($li) self::out('<ul class="ul-disc">' . $li . '</ul>');
+            WPSiteChecker_UI::panel_close();
+            WPSiteChecker_UI::page_close(false);
+            return;
+        }
+        // Hooks of the score page: wpsitechecker_dashboard_* (Site health) and wpsitechecker_store_* (Store health).
+        if ($woo) do_action('wpsitechecker_store_notices'); else do_action('wpsitechecker_dashboard_notices');
+        if (!$woo && !self::hub_active()) self::out('<p class="cvf-edition">' . self::edition_line() . '</p>');
+        $d = self::health_parts($hub);
+        $empty = $woo ? 'wpsitechecker_store_empty' : 'wpsitechecker_dashboard_empty';
+        if ($d['active'] === 0 && has_action($empty)) {
+            // Family 3.4: the hub's "Install your first checkers".
+            if ($woo) do_action('wpsitechecker_store_empty'); else do_action('wpsitechecker_dashboard_empty');
+        } else {
+            echo self::fill_panel($d); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts in health_parts() and fix_list_html(); SVG markup that wp_kses() would remove.
+        }
+        if ($woo) do_action('wpsitechecker_store_after'); else do_action('wpsitechecker_dashboard_after');
+        if (!$woo && self::products() && class_exists('WPSiteChecker_Family_License')) { echo '<div class="wpsitechecker">'; WPSiteChecker_Family_License::box(); echo '</div>'; }
+        if (!$woo && self::hub_active()) self::out(self::hub_pro_box());   // UI-SPEC §11: the one Pro box, after the results, above How it works
+        if ($woo && (self::store_hub_active() || self::store_pro_active())) self::out(self::store_pro_box());   // family 3.6: Clearyvo Store Pro
+        self::out(self::hub_crosslink($hub));   // family 3.5: both hubs installed
+        WPSiteChecker_UI::how_it_works(['items' => $d['how']]);
+        WPSiteChecker_UI::page_close(false);
     }
 }

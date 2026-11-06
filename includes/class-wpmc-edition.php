@@ -25,7 +25,7 @@ final class WPMC_Edition {
         'duplicates'    => 'free',   // duplicate detection
         'stats'         => 'free',   // file size and storage statistics
         'manual_delete' => 'free',   // tick files one by one (or per page) and move them to quarantine
-        'preview'       => 'free',   // image previews: everyone sees the picture before it is moved
+        'preview'       => 'free',   // image previews: everyone sees the picture before it is moved (1.21.7)
         'families'      => 'pro',    // pictures grouped into families
         'keep_hint'     => 'pro',    // smart KEEP suggestion with the reason
         'auto_select'   => 'pro',    // everything proposed is ticked, across all pages
@@ -105,15 +105,13 @@ final class WPMC_Edition {
     }
 
     /**
-     * The Pro package to offer, by name: Media Cleanup Pro for the separate plugin, Clearyvo Pro inside Site Toolkit
-     * (it has every checker). Same rule as the Pro banner.
+     * The Pro package to name for a locked feature: Media Cleanup Pro (Clearyvo Pro 2.x does not contain the Media
+     * Cleanup Pro parts); Clearyvo Pro inside a Site Toolkit 0.x bundle. The family decides (pro_offer(), family 3.4.1),
+     * so the Pro box, the Pro banner and these notes always name the same product.
      */
     static function pro_product() {
-        if (class_exists('CVSC_Modules', false)) return 'Clearyvo Pro';
-        if (class_exists('WPSiteChecker_Family') && method_exists('WPSiteChecker_Family', 'pro_solo')) {
-            $solo = WPSiteChecker_Family::pro_solo('mediachecker');
-            if ($solo !== '') return $solo;
-        }
+        if (class_exists('WPSiteChecker_Family') && method_exists('WPSiteChecker_Family', 'pro_offer')) return WPSiteChecker_Family::pro_offer('mediachecker');
+        if (class_exists('CVSC_Modules', false) && !defined('CVPRO_VERSION')) return 'Clearyvo Pro';
         return 'Media Cleanup Pro';
     }
 

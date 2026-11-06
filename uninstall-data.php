@@ -59,3 +59,6 @@ delete_transient('wpmc_webp_lock');
 delete_transient('wpmc_opt_lock');
 wp_clear_scheduled_hook('wpmc_opt_tick');
 wp_clear_scheduled_hook('wpmc_purge_event');
+
+// Set-up marker of the separate plugin (removed with the data, when no plugin with this checker is left).
+delete_option( 'mediachecker_setup_version' );

@@ -3,7 +3,7 @@
  * Shared start of Media Cleanup: used by the separate plugin Media Cleanup and by the Site Toolkit module.
  * Whoever calls it first owns the code; a second call does nothing.
  *
- * The Pro parts (previews, selection across pages and whole-list moves, families, WebP/AVIF, compression, reports) are not in this folder: Clearyvo Pro
+ * The Pro parts (picture groups, selection across pages and whole-list moves, families, WebP/AVIF, compression, reports) are not in this folder: Clearyvo Pro
  * supplies them through the 'wpmc_part_file' filter and switches the edition to Pro.
  */
 if (!defined('ABSPATH')) exit;
@@ -16,10 +16,10 @@ if (!function_exists('wpmc_boot')) {
     function wpmc_boot($base_file, $in_core = false) {
         list( $base_file, $in_core ) = wpsitechecker_boot_base( dirname( __DIR__ ), $base_file, $in_core );   // always this copy's own files
         if (defined('WPMC_VERSION')) return;
-        define('WPMC_VERSION', '1.21.9');
+        define('WPMC_VERSION', '1.23.1');
         define('WPMC_FILE', $base_file);
         define('WPMC_IN_CORE', (bool) $in_core);
-        foreach (['db', 'edition', 'images', 'scan', 'rules', 'quarantine', 'bulk', 'optimize', 'compress', 'admin', 'admin-opt', 'admin-plus', 'admin-pro'] as $wpmc_part) {
+        foreach (['db', 'edition', 'images', 'scan', 'rules', 'quarantine', 'bulk', 'optimize', 'compress', 'admin', 'admin-opt', 'admin-plus', 'admin-pro', 'abilities'] as $wpmc_part) {
             $wpmc_file = (string) apply_filters('wpmc_part_file', __DIR__ . '/class-wpmc-' . $wpmc_part . '.php', $wpmc_part);
             if (is_file($wpmc_file)) require_once $wpmc_file;
         }
@@ -32,6 +32,7 @@ if (!function_exists('wpmc_boot')) {
         }
         if (class_exists('WPMC_Bulk', false)) WPMC_Bulk::init();   // with Clearyvo Pro
         WPMC_Admin::init();
+        if (class_exists('WPMC_Abilities', false)) WPMC_Abilities::init();   // WordPress 6.9+: read-only results for AI assistants and automation
     }
 
     /** Set-up when the plugin or the module is switched on. */

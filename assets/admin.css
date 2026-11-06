@@ -1,0 +1,102 @@
+/*
+ * Media Cleanup: only what the family UI kit does not cover. Shared components (header, sub-navigation, cards, action
+ * bar, tables, badges, empty states, Pro box, How it works) come from the kit and are not restyled here.
+ * - the selection bar of the file lists and the "delete for good after" switch;
+ * - the boxes that Clearyvo Pro prints into this page (picture groups with previews, optimisation panels, tiles),
+ *   drawn in the kit's look (white box, 8 px radius, 4 px accent on the inline-start side).
+ */
+.wpmc-toolbar { position: sticky; top: 32px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 0 12px; padding-block: 10px; padding-inline: 12px; background: #fff; border: 1px solid #dcdcde; border-radius: 8px; box-shadow: 0 2px 6px rgba(0, 0, 0, .05); }
+.wpmc-toolbar .sp { flex: 1; }
+.wpmc-msg { margin-block: 8px; font-size: 13px; }
+.wpmc-msg:empty { display: none; }
+.wpmc-msg:not(:empty) { padding-block: 10px; padding-inline: 14px; background: #fff; border: 1px solid #dcdcde; border-inline-start: 4px solid #2271b1; border-radius: 8px; }
+.wpmc-log { font-size: 12px; }
+.wpmc-log ul { list-style: disc; margin-inline-start: 20px; }
+.wpmc-small, .wpmc-hint { font-size: 12px; color: #50575e; }
+.wpmc-hint { max-inline-size: 80ch; }
+.wpmc-left { display: block; font-size: 11px; color: #646970; }
+.wpmc-left.soon { color: #b32d2e; font-weight: 600; }
+.wpmc-files code { background: none; padding: 0; font-size: 12px; overflow-wrap: anywhere; }
+.wpmc-files .check-column { padding-block: 10px; padding-inline: 10px 0; }
+.wpmc-files thead .check-column { padding-block: 8px; }
+
+/* "Delete for good after" – a segmented switch of radio buttons */
+.wpmc-ret { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; position: relative; }
+.wpmc-ret-l { font-size: 12px; color: #50575e; }
+.wpmc-ret .seg { display: inline-flex; border: 1px solid #8c8f94; border-radius: 4px; overflow: hidden; }
+.wpmc-ret label { margin: 0; cursor: pointer; }
+.wpmc-ret input { position: absolute; opacity: 0; pointer-events: none; }
+.wpmc-ret label span { display: block; padding-block: 4px; padding-inline: 11px; font-size: 13px; line-height: 20px; background: #fff; color: #2c3338; border-inline-end: 1px solid #dcdcde; }
+.wpmc-ret label:last-child span { border-inline-end: 0; }
+.wpmc-ret input:checked + span { background: #2271b1; color: #fff; }
+.wpmc-ret input:focus-visible + span { outline: 2px solid #2271b1; outline-offset: -2px; }
+.wpmc-ret input:disabled + span { opacity: .6; }
+
+/* "What is this?" and the labels of the picture cards */
+.wpmc-explain__todo { margin-block-start: 6px; }
+.wpmc-legend dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; align-items: center; margin: 0 0 8px; }
+.wpmc-legend dt, .wpmc-legend dd { margin: 0; }
+.wpmc-legend dd { font-size: 13px; color: #3c434a; }
+.wpmc-badge { display: inline-block; margin-block-start: 8px; padding-block: 0; padding-inline: 7px; border: 1px solid #a7aaad; border-radius: 10px; background: #fff; color: #50575e; font-size: 12px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+.wpmc-legend .wpmc-badge { margin-block-start: 0; }
+.wpmc-badge.keep { color: #00702b; border-color: currentColor; }
+.wpmc-badge.candidate { color: #7a5700; border-color: currentColor; }
+.wpmc-badge.similar { color: #135e96; border-color: currentColor; }
+
+/* Boxes printed by Clearyvo Pro (previews, picture groups, optimisation) */
+.wpmc-panel { margin-block: 0 20px; padding-block: 16px; padding-inline: 17px 20px; background: #fff; border: 1px solid #dcdcde; border-inline-start: 4px solid #c3c4c7; border-radius: 8px; }
+.wpmc-panel h2 { margin-block: 0 8px; font-size: 15px; }
+.wpmc-panel > p:first-of-type { margin-block-start: 0; }
+.wpmc-panel.ok { border-inline-start-color: #00a32a; }
+.wpmc-panel.act { border-inline-start-color: #dba617; }
+.wpmc-panel.info { border-inline-start-color: #2271b1; }
+.wpmc-panel.err { border-inline-start-color: #d63638; }
+.wpmc-big { margin-block: 4px 2px; font-size: 22px; font-weight: 600; line-height: 1.3; }
+.wpmc-big small { font-size: 13px; font-weight: 400; color: #646970; }
+.wpmc-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block: 12px; }
+.wpmc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-block: 10px; }
+.wpmc-tile { padding-block: 12px; padding-inline: 14px; background: #fff; border: 1px solid #dcdcde; border-inline-start: 4px solid #2271b1; border-radius: 8px; }
+.wpmc-tile b { display: block; font-size: 22px; font-weight: 600; line-height: 1.3; }
+.wpmc-tile span { font-size: 12px; color: #646970; }
+.wpmc-group { margin-block: 0 14px; padding: 14px; background: #fff; border: 1px solid #dcdcde; border-radius: 8px; }
+.wpmc-group-h { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; font-size: 13px; color: #50575e; }
+.wpmc-group-h b { color: #1d2327; }
+.wpmc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-block-start: 10px; }
+.wpmc-card { position: relative; min-inline-size: 0; padding: 10px; background: #fff; border: 1px solid #dcdcde; border-radius: 8px; }
+.wpmc-card.keep { border-color: #00a32a; background: #edfaef; }
+.wpmc-card.candidate { border-color: #dba617; background: #fcf9e8; }
+.wpmc-card.similar { border-color: #2271b1; background: #f0f6fc; }
+.wpmc-card.quarantined { opacity: .5; }
+.wpmc-card.sel { outline: 3px solid #2271b1; outline-offset: -1px; }
+.wpmc-card code { display: block; margin-block-start: 6px; padding: 0; background: none; color: #50575e; font-size: 11px; overflow-wrap: anywhere; }
+.wpmc-prev { display: block; inline-size: 100%; block-size: 140px; object-fit: contain; border-radius: 4px; background: #f6f7f7 repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 50% / 16px 16px; }
+.wpmc-meta { margin-block-start: 4px; font-size: 12px; line-height: 1.4; color: #50575e; }
+.wpmc-pick { display: flex; align-items: center; gap: 6px; margin-block-start: 8px; font-weight: 600; cursor: pointer; }
+.wpmc-where { margin-block-start: 6px; padding-block: 6px; padding-inline: 8px; background: #fff; border: 1px solid #c5e7cd; border-radius: 4px; font-size: 12px; }
+.wpmc-where ul { margin-block: 2px 0; margin-inline: 16px 0; list-style: disc; }
+.wpmc-where li { margin-block: 1px; overflow-wrap: anywhere; }
+.wpmc-table td { vertical-align: middle; }
+.wpmc-table code { overflow-wrap: anywhere; }
+.wpmc-thumb { inline-size: 72px; block-size: 54px; object-fit: contain; background: #f6f7f7; border: 1px solid #dcdcde; }
+.wpmc-cmp { min-inline-size: 200px; }
+.wpmc-cmp > div { position: relative; block-size: 16px; margin-block: 2px; }
+.wpmc-cmp i { display: block; block-size: 100%; border-radius: 3px; }
+.wpmc-cmp .b i { background: #c3c4c7; }
+.wpmc-cmp .a i { background: #9ec2e6; }
+.wpmc-cmp span { position: absolute; inset-inline-start: 6px; top: 0; font-size: 11px; line-height: 16px; color: #1d2327; }
+.wpmc-pill { display: inline-block; padding-block: 0; padding-inline: 7px; border-radius: 10px; background: #b45309; color: #fff; font-size: 11px; font-weight: 600; line-height: 1.6; vertical-align: middle; }
+.wpmc-lock { font-size: 12px; }
+.wpmc-ticks { margin-block: 8px; margin-inline: 18px 0; list-style: disc; }
+.wpmc-ticks li { margin-block: 4px; font-size: 13px; color: #3c434a; }
+
+@media (max-width: 782px) {
+	.wpmc-toolbar { top: 46px; }
+	.wpmc-legend dl { grid-template-columns: 1fr; }
+	.wpmc-legend dd { margin-block-end: 6px; }
+}
+@media (max-width: 600px) {
+	.wpmc-toolbar { position: static; }
+}
+
+.wpmc-cta .button-hero { max-inline-size: 100%; block-size: auto; white-space: normal; text-align: start; }
+.wpmc-toolbar .button.button-link-delete { color: #b32d2e; border-color: #b32d2e; }

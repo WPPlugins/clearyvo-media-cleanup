@@ -1,0 +1,221 @@
+/* Clearyvo family 3.4.2: checkers of a Site Toolkit group as a third menu level (menu.js, docs/MENU-FLYOUT.md).
+   Scoped to the entries menu.js marks (.cvf-mf-*) inside the Site Toolkit menu: nothing else in the admin menu changes.
+   Colours: the admin colour scheme's submenu colours (custom properties set by menu.js from the scheme), background
+   of the submenu the entry sits in. */
+
+#adminmenu .cvf-mf-group {
+	position: relative; /* anchors the phone toggle; the flyout itself is position: fixed */
+}
+
+/* A small chevron at the inline end of an entry that opens a flyout (hover screens). */
+#adminmenu .wp-submenu .cvf-mf-group > a.cvf-mf-trigger::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	inset-inline-end: 8px;
+	width: 5px;
+	height: 5px;
+	margin-top: -3px;
+	border: solid currentColor;
+	border-width: 0 1.5px 1.5px 0;
+	transform: rotate(-45deg);
+	opacity: .6;
+	pointer-events: none;
+}
+.rtl #adminmenu .wp-submenu .cvf-mf-group > a.cvf-mf-trigger::after {
+	transform: rotate(135deg);
+}
+#adminmenu .wp-submenu .cvf-mf-group.is-open > a.cvf-mf-trigger::after {
+	opacity: 1;
+}
+
+/* ---- flyout ------------------------------------------------------------------------------------------------- */
+#adminmenu .cvf-mf {
+	display: none;
+	position: fixed;
+	z-index: 10000;
+	box-sizing: border-box;
+	min-width: 210px;
+	max-width: 320px;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 6px 0;
+	background-color: #2c3338;
+	box-shadow: 0 3px 5px rgba(0, 0, 0, .2);
+	outline: 1px solid transparent; /* visible in forced-colours (high contrast) mode, like WordPress's own menu */
+	text-align: start;
+}
+#adminmenu .cvf-mf[hidden] {
+	display: none !important;
+}
+#adminmenu .cvf-mf-group.is-open > .cvf-mf {
+	display: block;
+	animation: cvf-mf-in .12s ease-out;
+}
+@keyframes cvf-mf-in {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+
+#adminmenu .wp-submenu .cvf-mf .cvf-mf-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+#adminmenu .wp-submenu .cvf-mf .cvf-mf-item {
+	margin: 0;
+	padding: 0;
+}
+#adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-item > a {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	padding: 6px 14px;
+	font-size: 13px;
+	font-weight: 400;
+	line-height: 1.4;
+	color: var(--cvf-mf-link, rgba(240, 246, 252, .7));
+	text-decoration: none;
+}
+#adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-item > a:hover,
+#adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-item > a:focus {
+	color: var(--cvf-mf-hover, #72aee6);
+}
+#adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-item.is-current > a {
+	color: var(--cvf-mf-current, #fff);
+	font-weight: 600;
+}
+#adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-more > a {
+	font-style: italic;
+}
+#adminmenu .cvf-mf .cvf-mf-icon {
+	flex: 0 0 18px;
+	width: 18px;
+	height: 18px;
+	border-radius: 4px;
+}
+#adminmenu .cvf-mf .cvf-mf-name {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+#adminmenu .cvf-mf .cvf-mf-sub {
+	flex: 0 0 auto;
+	font-size: 11px;
+	font-weight: 400;
+}
+#adminmenu .cvf-mf .cvf-mf-more {
+	margin-top: 4px;
+	border-top: 1px solid rgba(128, 128, 128, .35);
+	padding-top: 4px;
+}
+
+/* "Find a checker…" */
+#adminmenu .cvf-mf--find {
+	min-width: 280px;
+}
+#adminmenu .cvf-mf .cvf-mf-search {
+	display: block;
+	box-sizing: border-box;
+	width: calc(100% - 20px);
+	margin: 4px 10px 6px;
+	min-height: 30px;
+	font-size: 13px;
+}
+#adminmenu .cvf-mf .cvf-mf-none {
+	margin: 0;
+	padding: 6px 14px;
+	font-size: 13px;
+	color: var(--cvf-mf-link, rgba(240, 246, 252, .7));
+}
+
+/* ---- phones (≤ 782 px) and touch screens: toggle + indented list under the group ------------------------------ */
+#adminmenu .cvf-mf-toggle {
+	display: none;
+}
+.cvf-mf-inline #adminmenu .wp-submenu .cvf-mf-group > a.cvf-mf-trigger::after {
+	display: none;
+}
+.cvf-mf-inline #adminmenu .cvf-mf-group > a.cvf-mf-trigger {
+	padding-inline-end: 44px;
+}
+.cvf-mf-inline #adminmenu .cvf-mf-toggle {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	position: absolute;
+	top: 0;
+	inset-inline-end: 0;
+	width: 44px;
+	height: 40px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--cvf-mf-link, rgba(240, 246, 252, .7));
+	cursor: pointer;
+}
+.cvf-mf-inline #adminmenu .cvf-mf-toggle:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: -4px;
+}
+.cvf-mf-inline #adminmenu .cvf-mf-chevron {
+	display: block;
+	width: 7px;
+	height: 7px;
+	margin-top: -4px;
+	border: solid currentColor;
+	border-width: 0 2px 2px 0;
+	transform: rotate(45deg);
+	transition: transform .15s ease;
+}
+.cvf-mf-inline #adminmenu .cvf-mf-group.is-expanded > .cvf-mf-toggle .cvf-mf-chevron {
+	margin-top: 4px;
+	transform: rotate(225deg);
+}
+.cvf-mf-inline #adminmenu .cvf-mf,
+.cvf-mf-inline #adminmenu .cvf-mf-group.is-open > .cvf-mf {
+	display: none;
+	position: static;
+	min-width: 0;
+	max-width: none;
+	max-height: none;
+	padding: 0 0 6px;
+	background: transparent;
+	box-shadow: none;
+	animation: none;
+}
+.cvf-mf-inline #adminmenu .cvf-mf-group.is-expanded > .cvf-mf {
+	display: block;
+}
+.cvf-mf-inline #adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-item > a {
+	min-height: 40px;
+	box-sizing: border-box;
+	padding: 8px 12px;
+	padding-inline-start: 24px;
+	font-size: 14px;
+}
+
+/* ---- preferences ---------------------------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+	#adminmenu .cvf-mf-group.is-open > .cvf-mf {
+		animation: none;
+	}
+	.cvf-mf-inline #adminmenu .cvf-mf-chevron {
+		transition: none;
+	}
+}
+@media (forced-colors: active) {
+	#adminmenu .cvf-mf {
+		outline: 1px solid CanvasText;
+	}
+	#adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-item.is-current > a {
+		text-decoration: underline;
+	}
+	#adminmenu .wp-submenu .cvf-mf.cvf-mf .cvf-mf-list .cvf-mf-item > a:focus {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+}
