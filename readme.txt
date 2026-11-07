@@ -4,22 +4,23 @@ Tags: unused images, delete unused images, duplicate images, media cleaner, unus
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.23.1
+Stable tag: 1.24.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Find and delete unused images, duplicates and oversized files in the Media Library and uploads. Free up disk space with a restorable quarantine.
+Find and delete unused Media Library images, duplicates and oversized files in uploads. Free up disk space with a restorable quarantine.
 
 == Description ==
 
 **Clearyvo Media Cleanup finds unused images and duplicate images in your Media Library and uploads folder and deletes them safely, through a restorable quarantine.**
 
-Your uploads folder is probably bigger than it needs to be: images uploaded twice, copies left behind by old themes and page builders, thumbnail sizes WordPress no longer uses, backup folders and full-size originals nobody sees. They fill your hosting space, make every backup slower and larger, and are hard to find by hand.
+Your uploads folder is probably bigger than it needs to be: Media Library images no page uses any more, images uploaded twice, copies left behind by old themes and page builders, thumbnail sizes WordPress no longer uses, backup folders and full-size originals nobody sees. They fill your hosting space, make every backup slower and larger, and are hard to find by hand.
 
 Media Cleanup is a media cleaner for site owners who want a lighter uploads folder without breaking a single page. It scans your Media Library and uploads folder for unused images and duplicate images, shows you a preview and exactly why each file can go, and moves only the ones you choose to a **restorable quarantine**. Nothing is deleted straight away: if anything is missing, put it back with one click.
 
 = What it finds =
 
+* **Unused Media Library images** – images in your Media Library that nothing on the site uses: not in any content, featured image, gallery, widget, menu, theme setting, option or page-builder data. Each one goes to the quarantine with all its sizes, and its Media Library entry is kept, so a restore brings it back completely. Images attached to a post that does not show them are listed separately and never ticked for you.
 * **Duplicate images** – byte-for-byte identical copies of a picture that stays.
 * **Look-alike copies** – the same picture saved again at the same or a lower resolution, confirmed by a strict picture comparison.
 * **Unused thumbnail sizes** – old `photo-300x200.jpg` files left behind after a theme change or thumbnail regeneration, which WordPress no longer lists.
@@ -29,11 +30,13 @@ Media Cleanup is a media cleaner for site owners who want a lighter uploads fold
 
 = Safe by design =
 
-* **The file a Media Library item uses is never moved.** Registered duplicates are only listed, and a full-size original goes only when its 2560 px copy stays.
-* **Every use is checked** – posts, pages, products, custom fields, page builder data, settings, widgets, the active theme's files and CSS, featured images, galleries, block IDs, the site icon and the logo.
+* **Images in use are never moved.** A Media Library item that is used anywhere keeps every file; registered duplicates are only listed, and a full-size original goes only when its 2560 px copy stays.
+* **Unused Media Library items stay restorable as a whole.** Their files go to the quarantine and their Media Library entry stays in the database (hidden), so a restore puts back every file and the item itself. Recent uploads (last 30 days by default) are never offered.
+* **Every use is checked** – posts, pages, products and drafts, custom fields, page builder data (Elementor, Beaver Builder, Divi, Bricks, Oxygen, ACF), settings, widgets, menus, category images, user avatars, the active theme's files and CSS, featured images, WooCommerce galleries and variation images, block IDs, the site icon and the logo.
 * **A check-only pass runs first** and shows what would happen.
 * **Right before every move** each file is checked again against the live site.
 * **Quarantine instead of delete** – restore any file for 3, 7, 10 or 30 days (you choose); only then is it removed for good.
+* **A quarantined file asked for?** If a page or a visitor later requests a file you moved, you see a notice with the page that asked for it and a Restore button.
 
 = Works on any host =
 
@@ -41,11 +44,11 @@ The scan runs in short, resumable steps while the page is open, so it finishes o
 
 = Free and Pro =
 
-Everything above is free: the full scan, every list with a small preview of each file, Export CSV, the safety checks and the restorable quarantine.
+Everything above is free: the full scan, every list with a small preview of each file (unused Media Library images included), Export CSV, the safety checks and the restorable quarantine.
 
 **Unlimited, with no quotas and no account.** There is no file limit, no monthly quota, no time limit, no sign-up and no API key. Everything runs on your own server, and your images are never sent anywhere.
 
-Clearyvo Media Cleanup Pro is a separate add-on for larger libraries: it groups every copy of a picture together, suggests which one to keep and why, moves a whole list to the quarantine in one step, and compresses images and makes WebP/AVIF copies on your server. The free plugin never needs it. Clearyvo Pro, the all-in-one plugin of the family, contains Media Cleanup too; the image features above stay in the Media Cleanup Pro add-on.
+Clearyvo Media Cleanup Pro is a separate add-on for larger libraries: it groups every copy of a picture together, suggests which one to keep and why, moves a whole list to the quarantine in one step (also the unused Media Library images), and compresses images and makes WebP/AVIF copies on your server. The free plugin never needs it. Clearyvo Pro, the all-in-one plugin of the family, contains Media Cleanup and includes these Media Cleanup Pro features too.
 
 = Part of the Clearyvo family =
 
@@ -55,12 +58,16 @@ Focused plugins that each check one part of your site and share one Site Toolkit
 
 Every image file in uploads is classified: Media Library files, registered sizes and image-editor backups (never moved); full-size originals next to a "-scaled" copy (only on their own list); orphan sizes; files in backup folders; plugin-managed folders and WebP/AVIF copies (never touched); and unregistered files.
 
+A Media Library image counts as unused when neither its ID nor the name or URL of any of its files (original, every size, the "-scaled" copy, the full-size original) is found anywhere the scan looks. Right before it is moved, the item is checked again on the live site. Its files then go to the quarantine and its entry gets an internal status that hides it from the Media Library; a restore reverses both.
+
 Within every group of same-picture files the plugin keeps the best copy in use (referenced, then registered) and the highest-resolution copy. Other copies are only offered when they are unregistered, unreferenced, not recent and verified: identical copies by SHA-256, look-alikes by a two-stage picture comparison (16×16 prefilter, then a strict 32×32 comparison). Anything that does not pass is listed as "unverified" and cannot be quarantined.
 
 = Limitations =
 
 * Image names that plugin code builds on the fly cannot be seen. Plugin folders and plugin-generated images are therefore left alone, and every move goes to the quarantine first.
-* Plugin files (other than the active theme and CSS in uploads) are not searched for references.
+* Plugin files (other than the active theme and CSS in uploads) and custom database tables (some sliders and form plugins keep their own) are not searched for references, and links from other websites cannot be seen. The quarantine and the "file requested" notice are the safety net.
+* Unused in Library covers images only; PDFs are the job of Clearyvo PDF Cleanup.
+* While the plugin is deactivated, Media Library items in the quarantine stay hidden; on uninstall they are put back.
 * If theme files could not be read, quarantine is disabled until a scan completes cleanly. A scan older than 3 days must be repeated before quarantining.
 * Visual comparison needs PHP GD (exact duplicates and orphan sizes work without it) and 64-bit PHP.
 * Multisite: each site scans its own uploads folder; the main site skips the `sites/` folders.
@@ -73,7 +80,9 @@ On WordPress 6.9 and newer, Media Cleanup registers read-only abilities with the
 = For developers =
 
 * Filter `wpmc_backup_regex`: the regular expression that decides which folders count as backup folders.
-* On uninstall, tables and settings are removed. Quarantined files are kept (with the table that records where they belong) unless `WPMC_REMOVE_QUARANTINE_ON_UNINSTALL` is defined as true in wp-config.php.
+* Filter `cvmc_attachment_in_use( $in_use, $attachment_id, $info )`: return true to keep a Media Library item off the Unused in Library list (and from being moved).
+* Filter `cvmc_unused_mime_types`: MIME type prefixes the Unused in Library list looks at (default `image/`).
+* On uninstall, tables and settings are removed. Media Library items in the quarantine are restored (files back, item back in the Media Library). Quarantined files are kept (with the table that records where they belong) unless `WPMC_REMOVE_QUARANTINE_ON_UNINSTALL` is defined as true in wp-config.php; then quarantined Media Library items are deleted for good too.
 
 = External services =
 
@@ -89,7 +98,7 @@ None. The scan, the quarantine and the restore run on your own server; your imag
 
 = How do I delete unused images in WordPress? =
 
-Open Media Cleanup in the admin menu (under Site Toolkit when other Clearyvo plugins are installed) and run a scan. The plugin lists image files your site does not use – duplicate copies, old thumbnail sizes, backup folders and full-size originals – with the reason for each. Tick the ones you want to remove and move them to the quarantine. The file a Media Library item uses is never moved.
+Open Media Cleanup in the admin menu (under Site Toolkit when other Clearyvo plugins are installed) and run a scan. The plugin lists images your site does not use – Media Library images nothing refers to, duplicate copies, old thumbnail sizes, backup folders and full-size originals – with the reason for each. Tick the ones you want to remove and move them to the quarantine. Images in use are never moved.
 
 = How do I find duplicate images in the Media Library? =
 
@@ -109,7 +118,7 @@ Yes, because nothing is deleted at once. Files you choose are moved to a private
 
 = How does it know an image is used? =
 
-It looks for the file name, its URL and its Media Library ID in posts, pages, products, custom fields, term and user data, settings, the active theme's files and CSS files in uploads, including featured images, galleries, block IDs, the site icon and the logo.
+It looks for the file name, its URL and its Media Library ID in posts, pages, products (drafts and private ones too, not revisions), custom fields, term and user data, settings, widgets, menus, the active theme's files and CSS files in uploads, including featured images, galleries, block IDs, the site icon and the logo. An image counts as used when any of its sizes is found. The "Where we looked" panel of the Unused in Library view lists every place and how much was read.
 
 = Will the scan time out or slow down my site? =
 
@@ -117,7 +126,11 @@ No. The scan runs in short, resumable steps in your browser tab, so it finishes 
 
 = Does it work with page builders and WooCommerce? =
 
-Yes. Page builder data and product galleries are stored in posts and custom fields, which are searched before any file is offered for removal. On multisite each site scans its own uploads folder.
+Yes. Page builder data, product galleries, variation images and category images are stored in posts, custom fields and term data, which are searched before any file is offered for removal. On multisite each site scans its own uploads folder.
+
+= Will it delete images I still use in a page builder? =
+
+No. Elementor, Beaver Builder, Divi, Bricks, Oxygen and ACF keep their content in posts and custom fields, and the scan reads all of them: the image URL, any of its sizes and its Media Library ID (also as a plain number in a custom field, or inside JSON and serialized data) count as a use. Right before a move each item is checked again on the live site. If a builder loads an image some other way (a custom database table, or a name built in code), the safety net catches it: the item goes to a quarantine, not the bin, a notice tells you when a page asks for a quarantined file, and one click on Restore puts every file and the Media Library item back.
 
 = Can an AI assistant use Media Cleanup? =
 
@@ -134,8 +147,25 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 3. Old resized versions that WordPress no longer uses, for example after a theme change.
 4. Smaller copies of the same picture, confirmed by comparing the images before anything is moved.
 5. Heavy and oversized images that slow pages down, with their size and dimensions.
+6. Unused in Library: Media Library images that nothing on the site uses, with a preview, all their files and the reason – moved to the quarantine with their Media Library entry kept, so a restore brings them back completely.
 
 == Changelog ==
+
+= 1.24.1 =
+* Texts: Clearyvo Pro now includes Media Cleanup Pro. The "What Pro adds" box, the Pro banner above a list and the optimisation screen and the "Available in …" notes of the free edition say that these features come with Media Cleanup Pro or with Clearyvo Pro. Nothing else changes.
+* Shared Clearyvo framework 3.6.3.
+
+= 1.24.0 =
+* New: Unused in Library – Media Library images that nothing on the site uses (not in content, featured images, galleries, widgets, menus, theme settings, options or page-builder data). Tick them and move them to the quarantine: every file of the item goes (original, every size, the -scaled copy and the full-size original), and its Media Library entry stays in the database, hidden, so a restore brings the item back completely. Deleting it for good later removes the item the WordPress way. Free; moving the whole list at once comes with Media Cleanup Pro.
+* Images attached to a post that does not show them are listed separately ("Attached, not shown"), as less certain, and are never ticked for you.
+* Never offered: uploads of the last 30 days (new setting), files changed recently, files in plugin or backup folders, files several Media Library items share, files other than images, and anything a plugin marks with the new `cvmc_attachment_in_use` filter.
+* The scan now also recognises Media Library IDs in custom fields (ACF and similar), in serialized and JSON data of widgets, theme settings and page builders, in WooCommerce category images, menus and the WooCommerce placeholder. This only keeps more images safe.
+* "Where we looked": every place the scan searched, with how much it read.
+* If a quarantined file is requested later, a notice on the Dashboard, the Media screen and Media Cleanup names the file and the page that asked for it, with Restore and Dismiss.
+* Summary cards, score, Site health issues, Export CSV and the read-only abilities include the new list.
+* Uninstall puts quarantined Media Library items back (or deletes them for good with `WPMC_REMOVE_QUARANTINE_ON_UNINSTALL`).
+* Database update: one column for the restore record of whole items. Existing quarantined files stay restorable.
+* Shared Clearyvo framework 3.6.2.
 
 = 1.23.1 =
 * Security: every list query is fully prepared with a fixed query shape (no SQL assembled from variables); settings values are sanitized as soon as they are read.
@@ -200,6 +230,12 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 * First release under the Clearyvo name (folder and text domain: clearyvo-media-cleanup). Settings and results of the earlier versions are kept; activating this plugin switches the earlier copy off.
 
 == Upgrade Notice ==
+
+= 1.24.1 =
+Text update only: Clearyvo Pro now includes the Media Cleanup Pro features. Nothing else changes.
+
+= 1.24.0 =
+New: unused Media Library images, moved to the restorable quarantine with their Media Library entry kept. Run a new scan to see them. Nothing changes until you choose files.
 
 = 1.23.1 =
 Unified Clearyvo interface: sub-navigation, summary cards, Export CSV, previews in every list. The scan, the quarantine, the settings and all stored data are unchanged.

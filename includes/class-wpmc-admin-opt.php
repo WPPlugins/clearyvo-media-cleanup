@@ -26,9 +26,9 @@ final class WPMC_Admin_Opt {
         if (!$compact) {
             $prod = WPMC_Edition::pro_product();
             $intro = $prod === 'Clearyvo Pro'
-                ? __('Optimisation is part of Clearyvo Pro, the one add-on that unlocks the Pro features of every checker. Your edition is shown below.', 'clearyvo-media-cleanup')
+                ? __('Optimisation is part of Media Cleanup Pro and of Clearyvo Pro, which includes Media Cleanup Pro. Your edition is shown below.', 'clearyvo-media-cleanup')
                 /* translators: %s: name of a Pro package */
-                : sprintf(__('Optimisation is part of %s. Your edition is shown below.', 'clearyvo-media-cleanup'), $prod);
+                : sprintf(__('Optimisation is part of %s, which is also included in Clearyvo Pro. Your edition is shown below.', 'clearyvo-media-cleanup'), $prod);
             echo '<p>' . esc_html($intro) . '</p>';
         }
         echo '<ul class="wpmc-ticks">';

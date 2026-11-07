@@ -11,7 +11,7 @@ if (!defined('ABSPATH')) exit;
  */
 final class WPMC_Abilities {
     const CATEGORY = 'clearyvo';
-    const LISTS = ['exact', 'orphan', 'visual', 'orig', 'similar', 'regdup', 'heavy'];
+    const LISTS = ['exact', 'orphan', 'visual', 'orig', 'unused', 'attached', 'similar', 'regdup', 'heavy'];
     const STALE_DAYS = 3;
 
     static function init() {
@@ -61,7 +61,8 @@ final class WPMC_Abilities {
             'label'       => 'Media Cleanup: summary',
             'description' => 'Result of the last Media Cleanup scan of the uploads folder: how many image files (and bytes) can be removed safely, '
                 . 'split by kind (exact duplicates, old resized versions WordPress no longer uses, verified smaller copies of the same picture, '
-                . 'full-size originals next to the 2560 px scaled copy), what only needs a human look, heavy or oversized images that slow pages down, '
+                . 'full-size originals next to the 2560 px scaled copy, Media Library images not used anywhere), what only needs a human look '
+                . '(also Media Library images attached to a post that does not show them), heavy or oversized images that slow pages down, '
                 . 'and what is in the restorable quarantine. Read-only. If the scan is missing or stale, tell the user to run a scan in the admin screen.',
             'category'    => self::CATEGORY,
             'input_schema'  => self::no_input(),
@@ -78,9 +79,10 @@ final class WPMC_Abilities {
                     'total'          => $count,
                     'removable'      => ['type' => 'object', 'properties' => [
                         'files' => ['type' => 'integer'], 'bytes' => ['type' => 'integer'],
-                        'by_kind' => ['type' => 'object', 'properties' => ['exact' => $count, 'orphan' => $count, 'visual' => $count, 'orig' => $count]],
+                        'by_kind' => ['type' => 'object', 'properties' => ['exact' => $count, 'orphan' => $count, 'visual' => $count, 'orig' => $count,
+                            'unused' => ['type' => 'object', 'description' => 'Unused Media Library items: files = number of items, bytes = all their files.', 'properties' => ['files' => ['type' => 'integer'], 'bytes' => ['type' => 'integer']]]]],
                     ]],
-                    'review_only'    => ['type' => 'object', 'properties' => ['similar' => $count, 'regdup' => $count]],
+                    'review_only'    => ['type' => 'object', 'properties' => ['similar' => $count, 'regdup' => $count, 'attached' => $count]],
                     'heavy'          => ['type' => 'object', 'properties' => [
                         'over_300kb' => ['type' => 'integer'], 'over_300kb_bytes' => ['type' => 'integer'],
                         'over_2560px' => ['type' => 'integer'], 'large_png' => ['type' => 'integer'],
@@ -105,7 +107,9 @@ final class WPMC_Abilities {
             'description' => 'Files of one list from the last Media Cleanup scan, largest first. Lists: '
                 . 'exact = byte-identical copies of a file that stays; orphan = old resized versions WordPress no longer lists; '
                 . 'visual = verified smaller or equal copies of the same picture; orig = full-size originals next to the 2560 px scaled copy '
-                . '(these four can be moved to the quarantine in the admin screen); similar = look-alikes that could not be verified (never moved); '
+                . '(these four can be moved to the quarantine in the admin screen); unused = Media Library images not used anywhere (one item each, '
+                . 'bytes = all its files; moved as a whole, its Media Library entry kept and restorable); attached = Media Library images attached to a post '
+                . 'that does not show them, not used anywhere else (lower confidence, check first); similar = look-alikes that could not be verified (never moved); '
                 . 'regdup = the same picture uploaded more than once to the Media Library (never moved, merge by hand); '
                 . 'heavy = served images above 300 KB, above 2560 px, or PNG photos above 500 KB. Paths are relative to the uploads folder. Read-only.',
             'category'    => self::CATEGORY,
@@ -137,7 +141,7 @@ final class WPMC_Abilities {
 
         wp_register_ability('clearyvo/media-cleanup-quarantine', [
             'label'       => 'Media Cleanup: quarantine',
-            'description' => 'Image files Media Cleanup moved to its quarantine, newest first, with the date each one is deleted for good. '
+            'description' => 'Image files and whole Media Library items Media Cleanup moved to its quarantine, newest first, with the date each one is deleted for good. '
                 . 'Until then each can be restored with one click in the admin screen. Read-only.',
             'category'    => self::CATEGORY,
             'input_schema' => ['type' => 'object', 'properties' => self::paging(), 'additionalProperties' => false, 'default' => []],
@@ -149,6 +153,8 @@ final class WPMC_Abilities {
                     'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
                         'path' => ['type' => 'string'], 'bytes' => ['type' => 'integer'], 'reason' => ['type' => 'string'],
                         'moved' => ['type' => 'string'], 'deleted_on' => ['type' => 'string'],
+                        'type' => ['type' => 'string', 'description' => 'file, or media_library_item (all its files; the entry is kept and restored with them)'],
+                        'attachment_id' => ['type' => 'integer'],
                     ]]],
                     'admin_url' => ['type' => 'string'],
                 ],
@@ -187,7 +193,7 @@ final class WPMC_Abilities {
             }
         }
         $kinds = []; $rn = 0; $rb = 0;
-        foreach (['exact', 'orphan', 'visual', 'orig'] as $k) {
+        foreach (['exact', 'orphan', 'visual', 'orig', 'unused'] as $k) {
             $kinds[$k] = self::pair($dec['candidate|' . $k] ?? []);
             $rn += $kinds[$k]['files']; $rb += $kinds[$k]['bytes'];
         }
@@ -196,14 +202,14 @@ final class WPMC_Abilities {
         $age = $ts ? (int) floor((time() - $ts) / DAY_IN_SECONDS) : null;
         $stale = $ts ? (time() - $ts) > self::STALE_DAYS * DAY_IN_SECONDS : false;
 
-        $q = $wpdb->get_row($wpdb->prepare("SELECT COUNT(*) c, COALESCE(SUM(size),0) s, MIN(expires) e FROM %i WHERE status='quarantined'", WPMC_DB::t('quarantine')));
+        $q = $wpdb->get_row($wpdb->prepare("SELECT COUNT(*) c, COALESCE(SUM(size),0) s, MIN(expires) e FROM %i WHERE status IN ('quarantined','q_att')", WPMC_DB::t('quarantine')));
         $h = $last ? WPMC_Admin::heavy_stats() : ['heavy' => 0, 'heavy_b' => 0, 'big' => 0, 'png' => 0];
         $health = WPMC_Admin::health_row([]);
 
         if (!$last)       $note = 'No scan yet. Ask the user to open Media Cleanup in the WordPress admin and run a scan (it only reads files).';
         elseif ($job)     $note = 'A new scan is in progress or was interrupted; the numbers are from the previous complete scan.';
         elseif ($stale)   $note = 'The scan is more than 3 days old. Numbers may be out of date, and files cannot be moved until the user scans again.';
-        elseif ($rn)      $note = 'Removable files are moved to a restorable quarantine from the admin screen, never deleted straight away. Media Library items are never moved.';
+        elseif ($rn)      $note = 'Removable files are moved to a restorable quarantine from the admin screen, never deleted straight away. A file a Media Library item uses is never moved on its own; an unused Media Library item is moved as a whole, its entry kept and restorable.';
         else              $note = 'No unused or duplicate image files were found.';
         if ($last && empty($last['ref_ok'])) $note .= ' Theme files could not be fully read, so moving is disabled until a clean scan.';
 
@@ -217,7 +223,7 @@ final class WPMC_Abilities {
             'health_score'  => isset($health[0]['score']) ? (int) $health[0]['score'] : null,
             'total'         => self::pair($last['total'] ?? []),
             'removable'     => ['files' => $rn, 'bytes' => $rb, 'by_kind' => $kinds],
-            'review_only'   => ['similar' => self::pair($dec['similar|similar'] ?? []), 'regdup' => self::pair($dec['protected|regdup'] ?? [])],
+            'review_only'   => ['similar' => self::pair($dec['similar|similar'] ?? []), 'regdup' => self::pair($dec['protected|regdup'] ?? []), 'attached' => self::pair($dec['candidate|attached'] ?? [])],
             'heavy'         => ['over_300kb' => (int) $h['heavy'], 'over_300kb_bytes' => (int) $h['heavy_b'], 'over_2560px' => (int) $h['big'], 'large_png' => (int) $h['png']],
             'quarantine'    => ['files' => (int) ($q->c ?? 0), 'bytes' => (int) ($q->s ?? 0), 'next_deletion' => self::iso_gmt($q->e ?? ''), 'retention_days' => (int) WPMC_DB::settings()['retention']],
             'edition'       => (string) WPMC_Edition::name(),
@@ -255,11 +261,11 @@ final class WPMC_Abilities {
             return $out;
         }
 
-        $decisions = in_array($list, ['exact', 'orphan', 'visual', 'orig'], true) ? ['candidate'] : ($list === 'similar' ? ['similar'] : ['protected']);
+        $decisions = in_array($list, ['exact', 'orphan', 'visual', 'orig', 'unused', 'attached'], true) ? ['candidate'] : ($list === 'similar' ? ['similar'] : ['protected']);
         $out['total'] = (int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE cat=%s AND decision IN (' . implode(',', array_fill(0, count($decisions), '%s')) . ')', array_merge([$t, $list], $decisions)));
         $rows = $wpdb->get_results($wpdb->prepare('SELECT * FROM %i WHERE cat=%s AND decision IN (' . implode(',', array_fill(0, count($decisions), '%s')) . ') ORDER BY size DESC, id LIMIT %d OFFSET %d', array_merge([$t, $list], $decisions, [$limit, $offset])));
         foreach ((array) $rows as $r) {
-            $status = $r->decision === 'candidate' ? 'can be removed' : ($r->decision === 'similar' ? 'not verified, never moved' : 'left alone');
+            $status = $list === 'attached' ? 'attached to a post but not shown: check before removing' : ($r->decision === 'candidate' ? 'can be removed' : ($r->decision === 'similar' ? 'not verified, never moved' : 'left alone'));
             $out['items'][] = self::item($r, $status, wp_strip_all_tags((string) WPMC_Admin::reason_text($r->reason)));
         }
         return $out;
@@ -285,15 +291,17 @@ final class WPMC_Abilities {
         $limit  = max(1, min(100, (int) ($input['limit'] ?? 25)));
         $offset = max(0, (int) ($input['offset'] ?? 0));
         $qt = WPMC_DB::t('quarantine');
-        $agg = $wpdb->get_row($wpdb->prepare("SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM %i WHERE status='quarantined'", $qt));
+        $agg = $wpdb->get_row($wpdb->prepare("SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM %i WHERE status IN ('quarantined','q_att')", $qt));
         $items = [];
-        foreach ((array) $wpdb->get_results($wpdb->prepare("SELECT rel_path,size,reason,created,expires FROM %i WHERE status='quarantined' ORDER BY created DESC, id DESC LIMIT %d OFFSET %d", $qt, $limit, $offset)) as $r) {
+        foreach ((array) $wpdb->get_results($wpdb->prepare("SELECT rel_path,size,reason,created,expires,status,att_id FROM %i WHERE status IN ('quarantined','q_att') ORDER BY created DESC, id DESC LIMIT %d OFFSET %d", $qt, $limit, $offset)) as $r) {
             $items[] = [
                 'path'       => (string) $r->rel_path,
                 'bytes'      => (int) $r->size,
                 'reason'     => wp_strip_all_tags((string) WPMC_Admin::reason_text($r->reason)),
                 'moved'      => (string) self::iso_gmt($r->created),
                 'deleted_on' => (string) self::iso_gmt($r->expires),
+                'type'       => $r->status === 'q_att' ? 'media_library_item' : 'file',
+                'attachment_id' => (int) $r->att_id,
             ];
         }
         return ['total' => (int) ($agg->c ?? 0), 'bytes' => (int) ($agg->s ?? 0), 'items' => $items, 'admin_url' => self::admin('quarantine')];

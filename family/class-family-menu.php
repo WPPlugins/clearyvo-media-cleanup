@@ -47,6 +47,7 @@ final class WPSiteChecker_Family_Menu {
             foreach (WPSiteChecker_Family::catalog() as $id => $c) {
                 if (!empty($c['retired']) || ($c['group'] ?? '') === '') continue;
                 $map[$c['page']] = [$c['group'], $id];
+                $map['admin.php?page=' . $c['page']] = [$c['group'], $id];   // family 3.6.1: the link in another hub's menu
                 foreach ((array) ($c['legacy_pages'] ?? []) as $p) if (is_string($p)) $map[$p] = [$c['group'], $id];
                 $u = (string) ($tools[$id]['url'] ?? '');
                 if (preg_match('/^admin\.php\?page=([^&#]+)/', $u, $m)) $map[$m[1]] = [$c['group'], $id];
@@ -55,9 +56,14 @@ final class WPSiteChecker_Family_Menu {
         return $map;
     }
 
-    /** Group of an admin page slug (catalog page or the url a tool registers), or ''. */
-    static function group_of_page($slug) {
-        return self::page_map()[(string) $slug][0] ?? '';
+    /**
+     * Group of an admin page slug (catalog page or the url a tool registers), or ''. Family 3.6.1: with $hub, the group
+     * as that hub shows it (a checker of several hubs has a group per hub).
+     */
+    static function group_of_page($slug, $hub = '') {
+        $m = self::page_map()[(string) $slug] ?? null;
+        if (!$m) return '';
+        return $hub !== '' ? WPSiteChecker_Family::group_in($m[1], $hub) : $m[0];
     }
 
     /**
@@ -78,7 +84,7 @@ final class WPSiteChecker_Family_Menu {
             // entry never points to a page the user cannot open and the tabs list only what is reachable.
             if (!empty($item[1]) && !current_user_can((string) $item[1])) continue;
             $p = (string) ($item[2] ?? '');
-            $g = self::group_of_page($p);
+            $g = self::group_of_page($p, $hub);
             if ($g !== '') $by[$g][$p] = $item;
         }
         foreach ($by as $g => $items) {
@@ -224,7 +230,7 @@ final class WPSiteChecker_Family_Menu {
             $slug = (string) ($wp_item[2] ?? '');
             if (!isset($map[$slug]) || (!empty($wp_item[1]) && !current_user_can((string) $wp_item[1]))) continue;
             $row = $item($slug, $wp_item);
-            $row['group'] = (string) ($labels[$map[$slug][0]] ?? '');
+            $row['group'] = (string) ($labels[WPSiteChecker_Family::group_in($map[$slug][1], $hub)] ?? '');
             $all[$slug] = $row;
         }
         return ['groups' => $groups, 'all' => array_values($all), 'more' => $more];
@@ -242,7 +248,7 @@ final class WPSiteChecker_Family_Menu {
         $here = [];
         foreach ((array) (self::$full[$hub] ?? []) as $wp_item) $here[(string) ($wp_item[2] ?? '')] = true;
         foreach (WPSiteChecker_Family::catalog() as $id => $c) {
-            if (($c['group'] ?? '') !== $g || !empty($c['retired']) || !empty($c['addon']) || isset($here[$c['page']]) || WPSiteChecker_Family::hub_of($id) !== $hub) continue;
+            if (!empty($c['retired']) || !empty($c['addon']) || isset($here[$c['page']]) || isset($here['admin.php?page=' . $c['page']]) || !WPSiteChecker_Family::in_hub($id, $hub) || WPSiteChecker_Family::group_in($id, $hub) !== $g) continue;
             if (in_array('woocommerce', (array) ($c['requires'] ?? []), true) && !class_exists('WooCommerce', false)) continue;
             return true;
         }

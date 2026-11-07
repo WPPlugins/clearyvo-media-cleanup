@@ -13,7 +13,7 @@ final class WPMC_Scan {
     const BUDGET = 12.0;
 
     const PHASES = ['meta', 'fs', 'classify', 'refs_posts', 'refs_postmeta', 'refs_options', 'refs_termmeta',
-                    'refs_usermeta', 'refs_files', 'hash', 'sig', 'pairs', 'group', 'decide', 'done'];
+                    'refs_usermeta', 'refs_files', 'hash', 'sig', 'pairs', 'group', 'decide', 'unused', 'done'];
 
     const LABELS = [
         'meta' => 'Reading Media Library records', 'fs' => 'Listing files in uploads', 'classify' => 'Classifying files',
@@ -21,12 +21,21 @@ final class WPMC_Scan {
         'refs_options' => 'Looking for references: settings', 'refs_termmeta' => 'Looking for references: term meta',
         'refs_usermeta' => 'Looking for references: user meta', 'refs_files' => 'Looking for references: theme and CSS files',
         'hash' => 'Comparing file contents (SHA-256)', 'sig' => 'Computing image signatures', 'pairs' => 'Finding visually similar images',
-        'group' => 'Building groups', 'decide' => 'Applying keep/review rules', 'done' => 'Finishing',
+        'group' => 'Building groups', 'decide' => 'Applying keep/review rules', 'unused' => 'Finding unused Media Library items', 'done' => 'Finishing',
     ];
 
     const TOKEN_U = '#[\p{L}\p{N}_%.+@~-]+\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?)(?![\p{L}\p{N}])#iu';
     const TOKEN_A = '#[A-Za-z0-9_%.+@~-]+\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?)(?![A-Za-z0-9])#i';
-    const ID_KEYS = ['_thumbnail_id', '_product_image_gallery', 'site_icon', 'custom_logo', '_wp_user_avatar', 'wp_user_avatar'];
+    const ID_KEYS = ['_thumbnail_id', '_product_image_gallery', 'site_icon', 'custom_logo', '_wp_user_avatar', 'wp_user_avatar',
+                     'thumbnail_id', 'site_logo', 'woocommerce_placeholder_image', '_menu_item_object_id'];   // 1.24.0: term thumbnails, site logo, Woo placeholder, menu links to attachments
+    /**
+     * 1.24.0: names of fields, JSON keys, serialized keys and shortcode attributes whose number is taken as a Media
+     * Library ID (page builders, ACF, widgets, theme settings). Too many is safe: a number that is not an image ID only
+     * keeps an image that is in fact unused.
+     */
+    const IMG_KEY = '/(?:image|img|photo|picture|logo|icon|avatar|thumb|banner|background|(?:^|[-_])bg|hero|gallery|media|attachment|placeholder|portrait|cover|slide|poster|favicon|(?:^|[-_])ids?$|[a-z]Ids?$|^ID$)/i';
+    /** Meta keys without an underscore whose numbers are counters or settings, not Media Library IDs. */
+    const NUM_KEY_DENY = '/(?:^|_)(?:count|order|sales|total|level|rating|price|stock|qty|quantity|time|date|version|views|position|priority|parent|width|height|size|limit|number|year|month|day|hour|minute)s?$/i';
     const THEME_FILE_CAP = 4000;
 
     static function job() { $j = get_option(self::OPT); return is_array($j) ? $j : null; }
@@ -206,6 +215,7 @@ final class WPMC_Scan {
             case 'pairs':         return __('Looking for matching pictures', 'clearyvo-media-cleanup');
             case 'group':         return __('Grouping', 'clearyvo-media-cleanup');
             case 'decide':        return __('Deciding what stays', 'clearyvo-media-cleanup');
+            case 'unused':        return __('Finding Media Library items that are not used anywhere', 'clearyvo-media-cleanup');
             case 'done':          return __('Finishing', 'clearyvo-media-cleanup');
         }
         return (string) $phase;
@@ -243,6 +253,7 @@ final class WPMC_Scan {
             case 'pairs':         return self::ph_pairs($j, $dl);
             case 'group':         return self::ph_group($j, $dl);
             case 'decide':        return self::ph_decide($j, $dl);
+            case 'unused':        return self::ph_unused($j, $dl);
         }
         throw new Exception('Unknown phase');
     }
@@ -280,7 +291,8 @@ final class WPMC_Scan {
     private static function ph_meta(array &$j, $dl) {
         global $wpdb;
         for ($first = true; $first || microtime(true) < $dl; $first = false) {
-            $ids = $wpdb->get_col($wpdb->prepare("SELECT ID FROM %i WHERE post_type='attachment' AND post_mime_type LIKE %s AND ID>%d ORDER BY ID LIMIT 200", $wpdb->posts, 'image/%', $j['cur']));
+            // 1.24.0: a Media Library item in the quarantine (its files are not in uploads) is not part of the library.
+            $ids = $wpdb->get_col($wpdb->prepare("SELECT ID FROM %i WHERE post_type='attachment' AND post_status<>%s AND post_mime_type LIKE %s AND ID>%d ORDER BY ID LIMIT 200", $wpdb->posts, WPMC_Unused::STATUS, 'image/%', $j['cur']));
             if (!$ids) return true;
             update_meta_cache('post', $ids);
             $rows = [];
@@ -422,6 +434,7 @@ final class WPMC_Scan {
             if ($wpdb->last_error) throw new Exception(esc_html('Database error while reading references: ' . $wpdb->last_error));
             if (!$rows) return true;
             $src = ['posts' => 'post', 'postmeta' => 'pmeta', 'options' => 'opt', 'termmeta' => 'tmeta', 'usermeta' => 'umeta'][$kind];
+            $j['seen'][$kind] = ($j['seen'][$kind] ?? 0) + count($rows);   // "Where we looked" (1.24.0)
             foreach ($rows as $r) $r->s = [$src, (int) $r->o, (string) $r->k];
             self::count_refs($rows);
             $j['cur'] = (int) end($rows)->i;
@@ -465,26 +478,61 @@ final class WPMC_Scan {
                 if (strpos($rel, $root) === 0) $rel = substr($rel, strlen($root));
                 $rows[] = (object) ['i' => $f->id, 'k' => '', 'v' => $txt, 's' => ['file', 0, $rel]];
             }
-            if ($rows) self::count_refs($rows);
+            if ($rows) { self::count_refs($rows); $j['seen']['files'] = ($j['seen']['files'] ?? 0) + count($rows); }
         }
         return false;
     }
 
     private static function enc_path($p) { return implode('/', array_map('rawurlencode', explode('/', $p))); }
 
-    private static function collect_ids($key, $t, array &$hits) {
+    /**
+     * Is the number stored under this name a Media Library ID? $kind: 'opt' (option), a meta kind ('pmeta', 'tmeta',
+     * 'umeta'), or '' (a key inside JSON, serialized data or a shortcode). Options only by an image-like name; custom
+     * fields also when the key has no leading underscore (ACF, Meta Box, Pods name their fields freely), except counters.
+     */
+    static function id_key($key, $kind = '') {
+        $key = (string) $key;
+        if ($key === '') return false;
+        if (in_array($key, self::ID_KEYS, true) || preg_match(self::IMG_KEY, $key)) return true;
+        return in_array($kind, ['pmeta', 'tmeta', 'umeta'], true) && $key[0] !== '_' && !preg_match(self::NUM_KEY_DENY, $key);
+    }
+
+    /**
+     * Media Library IDs named in a text: [id => times]. Public for the live re-check right before a Media Library item
+     * is moved (WPMC_Unused). $kind as in id_key().
+     */
+    static function collect_ids($key, $t, array &$hits, $kind = '') {
         $add = function ($n) use (&$hits) { $n = (int) $n; if ($n > 0) $hits[$n] = ($hits[$n] ?? 0) + 1; };
+        $list = function ($s) use ($add) { if (preg_match_all('/\d+/', $s, $mm)) foreach ($mm[0] as $n) $add($n); };
         if ($key !== '' && in_array($key, self::ID_KEYS, true)) {
             if (preg_match_all('/\d+/', $t, $m)) foreach ($m[0] as $n) $add($n);
             return;
         }
+        // 1.24.0: a field that holds only a number or a list of numbers (ACF image/gallery fields, widget and theme settings).
+        if ($key !== '' && preg_match('/^\s*\d+(?:\s*,\s*\d+)*\s*$/', $t)) {
+            if (self::id_key($key, $kind)) $list($t);
+            return;
+        }
+        if ($key !== '' && strncmp($t, 'a:', 2) === 0 && self::id_key($key, $kind) && preg_match_all('/i:\d+;(?:i:(\d+);|s:\d+:"(\d+)";)/', $t, $m, PREG_SET_ORDER)) {
+            foreach ($m as $x) $add($x[1] !== '' ? $x[1] : $x[2]);   // a serialized list of IDs (ACF gallery)
+        }
         if (strpos($t, 'wp-image-') !== false && preg_match_all('/wp-image-(\d+)/', $t, $m)) foreach ($m[1] as $n) $add($n);
         if (strpos($t, '"') !== false) {
-            if (preg_match_all('/"(?:id|mediaId|imageId|image_id|attachment_id|thumbnail_id|logo|image)"\s*:\s*"?(\d+)/', $t, $m)) foreach ($m[1] as $n) $add($n);
-            if (preg_match_all('/"ids"\s*:\s*\[([\d,\s"]+)\]/', $t, $m)) foreach ($m[1] as $list) if (preg_match_all('/\d+/', $list, $mm)) foreach ($mm[0] as $n) $add($n);
+            // JSON (blocks, Elementor, Bricks, Oxygen): "id":12, "mediaId":"12", "imageId":12 …
+            if (preg_match_all('/"([A-Za-z0-9_\-]{1,64})"\s*:\s*"?(\d+)/', $t, $m, PREG_SET_ORDER)) foreach ($m as $x) if (self::id_key($x[1])) $add($x[2]);
+            if (preg_match_all('/"([A-Za-z0-9_\-]{1,64})"\s*:\s*\[([\d,\s"]+)\]/', $t, $m, PREG_SET_ORDER)) foreach ($m as $x) if (self::id_key($x[1])) $list($x[2]);
+            if (preg_match_all('/"([A-Za-z0-9_\-]{0,60}(?:ids|Ids|IDs))"\s*:\s*"([\d,\s]+)"/', $t, $m, PREG_SET_ORDER)) foreach ($m as $x) $list($x[2]);
+            // Serialized data (classic widgets, theme settings, Beaver Builder, Bricks): s:13:"attachment_id";i:12;
+            if (strpos($t, 's:') !== false && preg_match_all('/s:\d+:"([A-Za-z0-9_\-]{1,64})";(?:i:(\d+);|s:\d+:"(\d+)";)/', $t, $m, PREG_SET_ORDER)) {
+                foreach ($m as $x) if (self::id_key($x[1])) $add(($x[2] ?? '') !== '' ? $x[2] : $x[3]);
+            }
         }
-        if (preg_match_all('/\b(?:ids|include)\s*=\s*["\']([\d,\s]+)["\']/', $t, $m)) foreach ($m[1] as $list) if (preg_match_all('/\d+/', $list, $mm)) foreach ($mm[0] as $n) $add($n);
-        if (strpos($t, 's:') !== false && preg_match_all('/s:\d+:"(?:custom_logo|site_logo|site_icon|header_image|background_image)";i:(\d+);/', $t, $m)) foreach ($m[1] as $n) $add($n);
+        // Shortcodes and attributes: [gallery ids="1,2"], include="…", Divi gallery_ids, WPBakery image="12" / images="1,2".
+        if (preg_match_all('/\b([A-Za-z0-9_\-]{1,64})\s*=\s*["\']([\d,\s]+)["\']/', $t, $m, PREG_SET_ORDER)) {
+            foreach ($m as $x) if ($x[1] === 'include' || self::id_key($x[1])) $list($x[2]);
+        }
+        // Links to an attachment page: ?attachment_id=12
+        if (strpos($t, 'attachment_id=') !== false && preg_match_all('/[?&;]attachment_id=(\d+)/', $t, $m)) foreach ($m[1] as $n) $add($n);
     }
 
     /** Count references for a batch of rows (objects with i, k, v). */
@@ -495,13 +543,14 @@ final class WPMC_Scan {
         foreach ($rows as $r) {
             $v = $r->v;
             if (!is_string($v) || $v === '') continue;
-            // Short values matter too: _thumbnail_id = "123" is a featured image (only file names need 5+ characters).
-            if (strlen($v) < 5 && !in_array((string) $r->k, self::ID_KEYS, true)) continue;
+            $src = $r->s ?? ['', 0, ''];
+            // Short values matter too: _thumbnail_id = "123" is a featured image (only file names need 5+ characters);
+            // 1.24.0: so does a short number in a field that holds Media Library IDs (ACF, theme settings).
+            if (strlen($v) < 5 && !in_array((string) $r->k, self::ID_KEYS, true) && !(ctype_digit(trim($v)) && self::id_key((string) $r->k, $src[0]))) continue;
             if (strpos($v, '\\/') !== false) $v = str_replace('\\/', '/', $v);
             if (stripos($v, '%2F') !== false) $v = str_ireplace('%2F', '/', $v);
-            $src = $r->s ?? ['', 0, ''];
             $local = [];
-            self::collect_ids((string) $r->k, $v, $local);
+            self::collect_ids((string) $r->k, $v, $local, $src[0]);
             foreach ($local as $att => $n) { $idhits[$att] = ($idhits[$att] ?? 0) + $n; $where[] = [0, (int) $att, $src]; }
             $ok = @preg_match_all(self::TOKEN_U, $v, $m);
             if ($ok === false) $ok = preg_match_all(self::TOKEN_A, $v, $m);
@@ -819,18 +868,135 @@ final class WPMC_Scan {
         }
     }
 
+    // ---- unused Media Library items (1.24.0) -------------------------------------------
+
+    /**
+     * Media Library items that nothing on the site uses. The reference index of the phases above decides: an item is
+     * used when any of its files is named (file name or URL) or its ID appears anywhere that was searched; derived
+     * files count for it too (an old size or a WebP copy of it that is named somewhere). Conservative: recent uploads,
+     * items in plugin or backup folders, non-image types (unless the 'cvmc_unused_mime_types' filter adds them) and
+     * anything the 'cvmc_attachment_in_use' filter marks are never listed. Each listed item gets one row with role
+     * 'att' (size = all its files); items attached to a live post but not shown are a separate, lower-confidence list.
+     */
+    private static function ph_unused(array &$j, $dl) {
+        global $wpdb;
+        $t = WPMC_DB::t('files');
+        if (empty($j['unused_init'])) {
+            $wpdb->query($wpdb->prepare("DELETE FROM %i WHERE role='att'", $t));   // a resumed phase starts again
+            // Old sizes and converted copies (WebP/AVIF of other plugins) that are named somewhere: their image is shown.
+            $derived = [];
+            foreach ($wpdb->get_col($wpdb->prepare("SELECT path FROM %i WHERE role IN ('orphan_size','converted') AND refs>0", $t)) as $p) {
+                foreach (array_merge(WPMC_Rules::size_parents($p), WPMC_Rules::converted_partners($p)) as $pp) $derived[md5($pp)] = 1;
+            }
+            $j['unused_derived'] = array_keys($derived);
+            $j['unused'] = ['unused' => 0, 'attached' => 0, 'recent' => 0, 'used' => 0, 'skipped' => 0];
+            $j['unused_init'] = true;
+        }
+        $derived = array_flip((array) ($j['unused_derived'] ?? []));
+        $types = array_values(array_filter(array_map('strval', (array) apply_filters('cvmc_unused_mime_types', ['image/']))));
+        $recent = gmdate('Y-m-d H:i:s', time() - WPMC_DB::settings()['unused_days'] * DAY_IN_SECONDS);
+        $grace = time() - WPMC_DB::settings()['grace_days'] * DAY_IN_SECONDS;
+        $rt = WPMC_DB::t('refs');
+        for ($first = true; $first || microtime(true) < $dl; $first = false) {
+            $atts = $wpdb->get_results($wpdb->prepare("SELECT ID,post_parent,post_date_gmt,post_mime_type,post_title FROM %i WHERE post_type='attachment' AND post_status IN ('inherit','private') AND ID>%d ORDER BY ID LIMIT 100", $wpdb->posts, $j['cur']));
+            if (!$atts) { unset($j['unused_derived']); return true; }
+            $ids = array_map(function ($a) { return (int) $a->ID; }, $atts);
+            $j['cur'] = (int) end($atts)->ID;
+            $ph = implode(',', array_fill(0, count($ids), '%d'));
+            $files = [];
+            foreach ($wpdb->get_results($wpdb->prepare("SELECT id,path,role,att_id,size,mtime,w,h,refs,idrefs,decision FROM %i WHERE role IN ('original','size','orig_image','edit_backup') AND att_id IN ($ph)", array_merge([$t], $ids))) as $f) $files[(int) $f->att_id][] = $f; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ph is a list of %d placeholders.
+            // Where the reference index found each item (by ID) or one of its files (by name or URL). A mention in the item's
+            // own data (an optimiser's or offload plugin's record of its files) is not a use.
+            $owner = [];
+            foreach ($files as $aid => $fl) foreach ($fl as $f) $owner[(int) $f->id] = $aid;
+            $byid = [];
+            $fids = array_keys($owner) ?: [0];
+            foreach (array_chunk($fids, 500) as $chunk) {
+                $fp = implode(',', array_fill(0, count($chunk), '%d'));
+                foreach ($wpdb->get_results($wpdb->prepare("SELECT DISTINCT file_id,att_id,kind,obj FROM %i WHERE att_id IN ($ph) OR file_id IN ($fp)", array_merge([$rt], $ids, $chunk))) as $r) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ph and $fp are lists of %d placeholders.
+                    $aid = (int) $r->att_id > 0 ? (int) $r->att_id : ($owner[(int) $r->file_id] ?? 0);
+                    if ($aid && !($r->kind === 'pmeta' && (int) $r->obj === $aid)) $byid[$aid] = true;
+                }
+            }
+            // A file that several Media Library items share (translation plugins duplicate items): never offered.
+            $shared = [];
+            $mains = [];
+            foreach ($files as $fl) foreach ($fl as $f) if ($f->role === 'original') $mains[] = (string) $f->path;
+            foreach (array_chunk($mains, 200) as $chunk) {
+                $mp = implode(',', array_fill(0, count($chunk), '%s'));
+                foreach ($wpdb->get_col($wpdb->prepare("SELECT meta_value FROM %i WHERE meta_key='_wp_attached_file' AND meta_value IN ($mp) GROUP BY meta_value HAVING COUNT(*)>1", array_merge([$wpdb->postmeta], $chunk))) as $v) $shared[(string) $v] = true; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $mp is a list of %s placeholders.
+            }
+            $parents = [];
+            $pids = array_values(array_unique(array_filter(array_map(function ($a) { return (int) $a->post_parent; }, $atts))));
+            if ($pids) {
+                $pp = implode(',', array_fill(0, count($pids), '%d'));
+                foreach ($wpdb->get_results($wpdb->prepare("SELECT ID,post_status,post_type FROM %i WHERE ID IN ($pp)", array_merge([$wpdb->posts], $pids))) as $p) $parents[(int) $p->ID] = $p; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $pp is a list of %d placeholders.
+            }
+            $rows = [];
+            foreach ($atts as $a) {
+                $id = (int) $a->ID;
+                $image = strpos((string) $a->post_mime_type, 'image/') === 0;
+                $typed = false;
+                foreach ($types as $tp) if (strpos((string) $a->post_mime_type, $tp) === 0) $typed = true;
+                if (!$typed) continue;
+                if ((string) $a->post_date_gmt > $recent && (string) $a->post_date_gmt !== '0000-00-00 00:00:00') { $j['unused']['recent']++; continue; }
+                $fs = $image ? ($files[$id] ?? []) : WPMC_Unused::other_rows($id);
+                $main = null; $used = isset($byid[$id]); $bytes = 0; $mt = 0; $bad = false;
+                foreach ($fs as $f) {
+                    if ($f->role === 'original') $main = $f;
+                    if (isset($derived[md5($f->path)]) || ($image ? false : ((int) $f->refs > 0 || (int) $f->idrefs > 0))) $used = true;
+                    if ($f->decision === 'quarantined' || WPMC_Rules::is_plugin_dir($f->path) || WPMC_Rules::is_backup($f->path)) $bad = true;
+                    $bytes += (int) $f->size; $mt = max($mt, (int) $f->mtime);
+                }
+                if (!$main) { $j['unused']['skipped']++; continue; }   // its file is missing from disk (or belongs to another item): nothing to free
+                if ($image) {   // its old sizes go with it (WPMC_Unused::orphans_of)
+                    $og = '';
+                    foreach ($fs as $f) if ($f->role === 'orig_image') $og = (string) $f->path;
+                    foreach (WPMC_Unused::orphans_of((string) $main->path, $og) as $o) {
+                        if ((int) $o->refs > 0) $used = true;
+                        $bytes += (int) $o->size; $mt = max($mt, (int) $o->mtime);
+                    }
+                }
+                if (isset($shared[(string) $main->path])) { $j['unused']['used']++; continue; }
+                if (!$image && !$used) $used = WPMC_Unused::named_now($id, array_map(function ($f) { return (string) $f->path; }, $fs));   // not in the index: live search
+                $in_use = (bool) apply_filters('cvmc_attachment_in_use', $used, $id, ['files' => array_map(function ($f) { return (string) $f->path; }, $fs), 'mime' => (string) $a->post_mime_type]);
+                if ($in_use) { $j['unused']['used']++; continue; }
+                // No upload date (some imports): the newest of its files stands in for it.
+                if (in_array((string) $a->post_date_gmt, ['', '0000-00-00 00:00:00'], true) && $mt > time() - WPMC_DB::settings()['unused_days'] * DAY_IN_SECONDS) { $j['unused']['recent']++; continue; }
+                if ($bad || $mt >= $grace) { $j['unused']['skipped']++; continue; }
+                $par = (int) $a->post_parent > 0 ? ($parents[(int) $a->post_parent] ?? null) : null;
+                $live = $par && !in_array($par->post_status, ['trash', 'auto-draft', 'inherit'], true) && $par->post_type !== 'revision';
+                $cat = $live ? 'attached' : 'unused';
+                $j['unused'][$cat]++;
+                $rows[] = [$main, $cat, $bytes, $mt, $id, $live ? 'Attached to a post but not shown in it' : 'Unused Media Library item: no reference found'];
+            }
+            if ($rows) {
+                self::begin();
+                foreach ($rows as $x) {
+                    list($m, $cat, $bytes, $mt, $id, $why) = $x;
+                    $wpdb->query($wpdb->prepare("INSERT INTO %i (path_hash,path,base,role,att_id,size,mtime,on_disk,w,h,decision,cat,reason) VALUES (%s,%s,%s,'att',%d,%d,%d,1,%d,%d,'candidate',%s,%s)",
+                        $t, md5('att:' . $id), $m->path, self::base($m->path), $id, $bytes, $mt, (int) $m->w, (int) $m->h, $cat, $why));
+                }
+                self::commit();
+            }
+        }
+        return false;
+    }
+
     private static function finish(array $j) {
         global $wpdb;
         if (class_exists('WPMC_Optimize', false)) WPMC_Optimize::prune_stale();   // a WebP copy of an image that has changed since must not be served
         $t = WPMC_DB::t('files');
         $dec = []; foreach ($wpdb->get_results($wpdb->prepare('SELECT decision,cat,COUNT(*) c,SUM(size) s FROM %i GROUP BY decision,cat', $t)) as $r) $dec[$r->decision . '|' . $r->cat] = [(int) $r->c, (int) $r->s];
-        $roles = []; foreach ($wpdb->get_results($wpdb->prepare('SELECT role,COUNT(*) c,SUM(size) s FROM %i GROUP BY role', $t)) as $r) $roles[$r->role] = [(int) $r->c, (int) $r->s];
-        $total = [(int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i', $t)), (int) $wpdb->get_var($wpdb->prepare('SELECT SUM(size) FROM %i', $t))];
+        // 1.24.0: rows with role 'att' stand for a whole Media Library item (their size is the sum of its files): not files.
+        $roles = []; foreach ($wpdb->get_results($wpdb->prepare("SELECT role,COUNT(*) c,SUM(size) s FROM %i WHERE role<>'att' GROUP BY role", $t)) as $r) $roles[$r->role] = [(int) $r->c, (int) $r->s];
+        $total = [(int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE role<>'att'", $t)), (int) $wpdb->get_var($wpdb->prepare("SELECT SUM(size) FROM %i WHERE role<>'att'", $t))];
         update_option(self::LAST, [
             'time' => current_time('mysql'), 'ts' => time(), 'ref_ok' => !empty($j['ref_ok']),
             'incomplete' => array_slice(array_unique($j['incomplete'] ?? []), 0, 20), 'notes' => array_values(array_unique($j['notes'] ?? [])),
             'missing' => (int) ($j['missing'] ?? 0), 'dec' => $dec, 'roles' => $roles, 'total' => $total,
             'timing' => $j['timing'] ?? [], 'boot' => (float) ($j['boot'] ?? 0), 'wall' => time() - (int) ($j['started'] ?? time()),
+            'seen' => (array) ($j['seen'] ?? []), 'unused' => (array) ($j['unused'] ?? []),
         ], false);
         delete_option(self::OPT);
         if (class_exists('WPMC_Bulk', false)) WPMC_Bulk::reset_picks();   // a new scan is a new proposal: everything proposed is selected again

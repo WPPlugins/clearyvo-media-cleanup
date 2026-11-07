@@ -198,6 +198,9 @@ final class WPMC_Quarantine {
         return [$abs, $keeper->path];
     }
 
+    /** Move one file (also used for whole Media Library items, WPMC_Unused). */
+    static function move_file($abs, $dest) { self::move($abs, $dest); }
+
     private static function move($abs, $dest) {
         if (!wp_mkdir_p(dirname($dest))) throw new Exception(esc_html__('cannot create target folder', 'clearyvo-media-cleanup'));
         if (WPSiteChecker_Family::fs()->move($abs, $dest)) return;
@@ -225,6 +228,11 @@ final class WPMC_Quarantine {
             if ($processed > 0 && microtime(true) > $deadline) break;   // the rest is NOT skipped: the caller continues after the last processed row
             $processed++;
             try {
+                if ($row->role === 'att' && class_exists('WPMC_Unused', false)) {   // a whole Media Library item (1.24.0)
+                    $bytes += WPMC_Unused::process_row($row, $dry, $q, $days);
+                    $moved++;
+                    continue;
+                }
                 list($abs, $keeperPath) = self::verify_row($row);
                 if ($dry) { $moved++; $bytes += (int) $row->size; continue; }
                 $sha = WPMC_Images::sha($abs) ?: '';
@@ -246,10 +254,12 @@ final class WPMC_Quarantine {
                 ]);
                 $wpdb->query($wpdb->prepare("UPDATE %i SET decision='quarantined' WHERE id=%d", $t, $row->id));
                 $moved++; $bytes += (int) $row->size;
+                $indexed = true;
             } catch (Throwable $e) {
                 $skipped[] = [$row->path, $e->getMessage()];
             }
         }
+        if (!empty($indexed) && class_exists('WPMC_Unused', false)) WPMC_Unused::rebuild_index();
         return [$moved, $bytes, $skipped];
     }
 
@@ -258,8 +268,13 @@ final class WPMC_Quarantine {
         $qt = WPMC_DB::t('quarantine'); $t = WPMC_DB::t('files');
         $ok = 0; $errs = [];
         foreach ($qids as $id) {
-            $r = $wpdb->get_row($wpdb->prepare("SELECT * FROM %i WHERE id=%d AND status='quarantined'", $qt, $id));
+            $r = $wpdb->get_row($wpdb->prepare("SELECT * FROM %i WHERE id=%d AND status IN ('quarantined','q_att')", $qt, $id));
             if (!$r) { $errs[] = '#' . $id . ': ' . __('not in quarantine', 'clearyvo-media-cleanup'); continue; }
+            if ($r->status === 'q_att') {   // a whole Media Library item (1.24.0)
+                $why = class_exists('WPMC_Unused', false) ? WPMC_Unused::restore_row($r) : __('not supported', 'clearyvo-media-cleanup');
+                if ($why === '') $ok++; else $errs[] = $r->rel_path . ': ' . $why;
+                continue;
+            }
             $u = WPMC_Images::uploads();
             $src = self::dir() . '/' . $r->q_rel;
             $rel = $r->rel_path;
@@ -275,8 +290,10 @@ final class WPMC_Quarantine {
             $wpdb->update($qt, ['status' => 'restored'], ['id' => (int) $id]);
             $wpdb->query($wpdb->prepare("UPDATE %i SET decision='info',cat='' WHERE path_hash=%s", $t, md5($rel)));
             self::prune_dirs(dirname($src));
+            if (class_exists('WPMC_Unused', false)) WPMC_Unused::forget_hit((int) $id);
             $ok++;
         }
+        if ($ok && class_exists('WPMC_Unused', false)) WPMC_Unused::rebuild_index();
         return [$ok, $errs];
     }
 
@@ -285,21 +302,27 @@ final class WPMC_Quarantine {
         $qt = WPMC_DB::t('quarantine');
         $n = 0; $bytes = 0;
         foreach ($qids as $id) {
-            $r = $wpdb->get_row($wpdb->prepare("SELECT * FROM %i WHERE id=%d AND status='quarantined'", $qt, $id));
+            $r = $wpdb->get_row($wpdb->prepare("SELECT * FROM %i WHERE id=%d AND status IN ('quarantined','q_att')", $qt, $id));
             if (!$r) continue;
+            if ($r->status === 'q_att') {   // a whole Media Library item: wp_delete_attachment( id, true ), then its files
+                if (class_exists('WPMC_Unused', false) && WPMC_Unused::purge_row($r)) { $n++; $bytes += (int) $r->size; }
+                continue;
+            }
             $f = self::dir() . '/' . $r->q_rel;
             if (is_file($f) && !is_link($f)) { wp_delete_file($f); if (file_exists($f)) continue; }
             $wpdb->update($qt, ['status' => 'purged'], ['id' => (int) $id]);
             self::prune_dirs(dirname($f));
+            if (class_exists('WPMC_Unused', false)) WPMC_Unused::forget_hit((int) $id);
             $n++; $bytes += (int) $r->size;
         }
+        if ($n && class_exists('WPMC_Unused', false)) WPMC_Unused::rebuild_index();
         return [$n, $bytes];
     }
 
     static function purge_expired() {
         global $wpdb;
         $qt = WPMC_DB::t('quarantine');
-        $ids = $wpdb->get_col($wpdb->prepare("SELECT id FROM %i WHERE status='quarantined' AND expires<%s LIMIT 500", $qt, gmdate('Y-m-d H:i:s')));
+        $ids = $wpdb->get_col($wpdb->prepare("SELECT id FROM %i WHERE status IN ('quarantined','q_att') AND expires<%s LIMIT 500", $qt, gmdate('Y-m-d H:i:s')));
         if ($ids) self::purge(array_map('intval', $ids));
     }
 
@@ -339,7 +362,8 @@ final class WPMC_Quarantine {
             $all = [];
             if ($cat !== '') {
                 // A whole list in one go: Clearyvo Pro supplies the selected rows. Without it, files are moved as ticked on the page (ids).
-                if (!class_exists('WPMC_Bulk', false)) throw new Exception(esc_html(sprintf(/* translators: %s: name of a Pro package */ __('Moving a whole list at once comes with %s. Tick the files on the page instead.', 'clearyvo-media-cleanup'), WPMC_Edition::pro_product())));
+                if (class_exists('WPMC_Bulk', false) && !in_array($cat, (array) WPMC_Bulk::PICK_CATS, true)) throw new Exception(esc_html__('This list is moved item by item: tick the items on the page instead.', 'clearyvo-media-cleanup'));
+                if (!class_exists('WPMC_Bulk', false)) throw new Exception(esc_html(sprintf(/* translators: %s: name of a Pro package */ __('Moving a whole list at once comes with %s. Tick the files on the page instead.', 'clearyvo-media-cleanup'), WPMC_Edition::pro_products())));
                 $rows = WPMC_Bulk::rows($cat, $cursor, self::BATCH);
             } else {
                 $ids = array_slice(self::ids_param(isset($_POST['ids']) ? sanitize_text_field(wp_unslash($_POST['ids'])) : ''), 0, self::BATCH);
@@ -376,8 +400,12 @@ final class WPMC_Quarantine {
         check_ajax_referer('wpmc_nonce', 'nonce');
         $ids = self::ids_param(isset($_POST['ids']) ? sanitize_text_field(wp_unslash($_POST['ids'])) : '');
         if (!$ids) wp_send_json_error(__('Nothing selected.', 'clearyvo-media-cleanup'));
+        global $wpdb;
+        $items = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE status='q_att' AND id IN (" . implode(',', array_fill(0, count($ids), '%d')) . ')', array_merge([WPMC_DB::t('quarantine')], $ids)));
         list($ok, $errs) = self::restore($ids);
-        wp_send_json_success(['message' => sprintf(/* translators: %d: number */ __('%d file(s) restored to their original place.', 'clearyvo-media-cleanup'), $ok) . ($errs ? ' ' . __('Problems:', 'clearyvo-media-cleanup') . ' ' . implode('; ', array_slice($errs, 0, 5)) : '')]);
+        $msg = $items ? sprintf(/* translators: %d: number */ __('%d restored to their original place (Media Library items with all their files, back in the Media Library).', 'clearyvo-media-cleanup'), $ok)
+            : sprintf(/* translators: %d: number */ __('%d file(s) restored to their original place.', 'clearyvo-media-cleanup'), $ok);
+        wp_send_json_success(['message' => $msg . ($errs ? ' ' . __('Problems:', 'clearyvo-media-cleanup') . ' ' . implode('; ', array_slice($errs, 0, 5)) : '')]);
     }
 
     static function ajax_purge() {

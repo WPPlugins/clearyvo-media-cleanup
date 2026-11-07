@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       Clearyvo Media Cleanup – Delete Unused Images & Find Duplicates
- * Description:       Finds duplicate, unused and oversized images, leftover sizes and backup copies, and moves the ones the site does not need to a restorable quarantine. The separate Media Cleanup Pro add-on adds WebP, AVIF and compression.
- * Version:           1.23.1
+ * Description:       Finds duplicate, unused and oversized images, leftover sizes and backup copies, and moves the ones the site does not need to a restorable quarantine. Media Cleanup Pro (an add-on, also included in Clearyvo Pro) adds WebP, AVIF and compression.
+ * Version:           1.24.1
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Clearyvo
@@ -18,7 +18,7 @@ require_once __DIR__ . '/family/loader.php';
 // Family 3.0: register this copy of the checker. Nothing is loaded here: on plugins_loaded the newest installed copy
 // (this plugin's, or Site Toolkit's) starts, once. See family/class-family-copies.php.
 $GLOBALS['wpsitechecker_copies']['media'][] = array(
-	'version' => '1.23.1',
+	'version' => '1.24.1',
 	'dir'     => __DIR__,
 	'main'    => __FILE__,
 	'in_core' => false,
@@ -40,11 +40,11 @@ add_action(
 			if ( ! has_action( 'admin_notices', 'wpsitechecker_idle_notice' ) ) {
 				add_action( 'admin_notices', 'wpsitechecker_idle_notice' );
 			}
-		} elseif ( ( is_admin() || wp_doing_cron() ) && '1.23.1' !== get_option( 'mediachecker_setup_version' ) ) {
+		} elseif ( ( is_admin() || wp_doing_cron() ) && '1.24.1' !== get_option( 'mediachecker_setup_version' ) ) {
 			// The set-up of activation, once per site and version: WordPress runs no activation on updates, and a
 			// network activation only on the main site of a multisite.
 			wpmc_activate();
-			update_option( 'mediachecker_setup_version', '1.23.1', true );
+			update_option( 'mediachecker_setup_version', '1.24.1', true );
 		}
 	},
 	5

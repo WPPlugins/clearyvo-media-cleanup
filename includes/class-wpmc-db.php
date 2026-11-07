@@ -3,7 +3,7 @@ if (!defined('ABSPATH')) exit;
 
 /** Tables, settings and small shared helpers. */
 final class WPMC_DB {
-    const VER = '7';
+    const VER = '8';   // 8 (1.24.0): quarantine.restore_data (Media Library items moved as a whole)
     /** Days a moved file stays restorable. */
     const RETENTION = [3, 7, 10, 30];
 
@@ -100,6 +100,7 @@ final class WPMC_DB {
   status varchar(12) NOT NULL DEFAULT 'quarantined',
   att_id bigint(20) unsigned NOT NULL DEFAULT 0,
   restore_meta varchar(32) NOT NULL DEFAULT '',
+  restore_data longtext,
   PRIMARY KEY  (id),
   KEY status (status,expires)
 ) $c;");
@@ -125,6 +126,7 @@ final class WPMC_DB {
 ) $c;");
         delete_option('wpmc_last_audit');   // large leftover of versions before 1.8
         update_option('wpmc_db_ver', self::VER, false);
+        if (class_exists('WPMC_Unused', false)) WPMC_Unused::rebuild_index();   // the 404 watch of quarantined files (1.24.0)
     }
 
     static function maybe_install() {
@@ -133,9 +135,10 @@ final class WPMC_DB {
 
     static function settings() {
         $s = get_option('wpmc_settings', []);
-        $s = wp_parse_args(is_array($s) ? $s : [], ['retention' => 30, 'grace_days' => 7]);
-        $s['retention']  = self::snap_retention($s['retention']);
-        $s['grace_days'] = max(1, min(90, (int) $s['grace_days']));
+        $s = wp_parse_args(is_array($s) ? $s : [], ['retention' => 30, 'grace_days' => 7, 'unused_days' => 30]);
+        $s['retention']   = self::snap_retention($s['retention']);
+        $s['grace_days']  = max(1, min(90, (int) $s['grace_days']));
+        $s['unused_days'] = max(1, min(365, (int) $s['unused_days']));   // 1.24.0: Media Library items uploaded more recently are never offered
         return $s;
     }
 

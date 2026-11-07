@@ -1003,7 +1003,7 @@ final class WPSiteChecker_Family_Hub {
 			$rows = '';
 			$todo = array();
 			foreach ( $states as $id => $st ) {
-				if ( $cat[ $id ]['group'] !== $g ) {
+				if ( WPSiteChecker_Family::group_in( $id, $hub ) !== $g ) {   // family 3.6.1: the group in this hub's view
 					continue;
 				}
 				if ( self::actionable( $id, $st ) ) {

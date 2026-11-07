@@ -157,16 +157,19 @@
 
   async function quarantine(opts) {
     if (busy) return; busy = true; lockButtons(true);
+    // Whole Media Library items (1.24.0): the same flow, with wording about items instead of files.
+    var att = opts.kind === 'att' || !!(opts.cats && opts.cats.length && ['unused', 'attached'].indexOf(opts.cats[0]) >= 0);
+    var tx = function (k) { return (att && T[k + 'Att']) || T[k]; };
     try {
-      qStatus(f(T.checking, 0, 0));
-      var dry = await pass(opts, true, function (t) { qStatus(f(T.checking, t.seen, t.moved)); });
+      qStatus(f(tx('checking'), 0, 0));
+      var dry = await pass(opts, true, function (t) { qStatus(f(tx('checking'), t.seen, t.moved)); });
       showSkips(dry.reasons);
       if (!dry.moved) { qStatus(T.noneOk); busy = false; lockButtons(false); return; }
-      if (!confirm(f(T.confirmMove, dry.moved, fmt(dry.bytes), WPMC.retention))) { qStatus(T.cancelled); busy = false; lockButtons(false); return; }
-      var real = await pass(opts, false, function (t) { qStatus(f(T.moving, t.moved, fmt(t.bytes))); });
+      if (!confirm(f(tx('confirmMove'), dry.moved, fmt(dry.bytes), WPMC.retention))) { qStatus(T.cancelled); busy = false; lockButtons(false); return; }
+      var real = await pass(opts, false, function (t) { qStatus(f(tx('moving'), t.moved, fmt(t.bytes))); });
       showSkips(real.reasons);
       var msg = document.createElement('span');
-      msg.textContent = f(T.done, real.moved, fmt(real.bytes), WPMC.retention) + ' ';
+      msg.textContent = f(tx('done'), real.moved, fmt(real.bytes), WPMC.retention) + ' ';
       var a = document.createElement('a'); a.href = WPMC.quarantineUrl; a.textContent = T.openQ;
       var box = $('#wpmc-q-status'); box.textContent = ''; box.appendChild(msg); box.appendChild(a);
       setTimeout(function () { location.reload(); }, 4000);
@@ -207,7 +210,7 @@
     else if (a === 'run') {
       var ids = selected().map(function (x) { return x.value; });
       if (!ids.length) { qStatus(T.nothingSel); return; }
-      quarantine({ ids: ids });
+      quarantine({ ids: ids, kind: b.dataset.kind || '' });
     }
     else if (a === 'restore') { simple('wpmc_q_restore'); }
     else if (a === 'purge') { simple('wpmc_q_purge'); }

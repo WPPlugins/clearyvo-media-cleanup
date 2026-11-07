@@ -26,6 +26,7 @@ final class WPMC_Edition {
         'stats'         => 'free',   // file size and storage statistics
         'manual_delete' => 'free',   // tick files one by one (or per page) and move them to quarantine
         'preview'       => 'free',   // image previews: everyone sees the picture before it is moved (1.21.7)
+        'unused'        => 'free',   // unused Media Library items: list and move the ticked ones (1.24.0; the whole list at once is bulk_delete)
         'families'      => 'pro',    // pictures grouped into families
         'keep_hint'     => 'pro',    // smart KEEP suggestion with the reason
         'auto_select'   => 'pro',    // everything proposed is ticked, across all pages
@@ -44,6 +45,7 @@ final class WPMC_Edition {
             'stats'         => __('File size and storage statistics', 'clearyvo-media-cleanup'),
             'manual_delete' => __('Select and remove files by hand', 'clearyvo-media-cleanup'),
             'preview'       => __('Image previews', 'clearyvo-media-cleanup'),
+            'unused'        => __('Unused Media Library images', 'clearyvo-media-cleanup'),
             'families'      => __('Pictures grouped into families', 'clearyvo-media-cleanup'),
             'keep_hint'     => __('Smart KEEP suggestion', 'clearyvo-media-cleanup'),
             'auto_select'   => __('Automatic bulk selection', 'clearyvo-media-cleanup'),
@@ -95,7 +97,7 @@ final class WPMC_Edition {
         $l = self::labels();
         wp_send_json_error(sprintf(
             /* translators: 1: feature name, 2: edition name */
-            __('"%1$s" is part of %2$s.', 'clearyvo-media-cleanup'), $l[$feature] ?? $feature, self::pro_product()));
+            __('"%1$s" is part of %2$s.', 'clearyvo-media-cleanup'), $l[$feature] ?? $feature, self::pro_products()));
     }
 
     /** Where "upgrade" links go: the Clearyvo Pro page (filterable). */
@@ -115,9 +117,19 @@ final class WPMC_Edition {
         return 'Media Cleanup Pro';
     }
 
-    /** Small "available in Media Cleanup Pro" note for a locked feature. Escaped HTML. */
+    /**
+     * The products to name where a locked feature is offered (1.24.1): "Media Cleanup Pro or Clearyvo Pro" (Clearyvo Pro
+     * 2.1.0+ includes Media Cleanup Pro, owner decision 2026-11-07), or the single product pro_product() names.
+     */
+    static function pro_products() {
+        $p = self::pro_product();
+        /* translators: %s: name of the Pro add-on (Media Cleanup Pro) */
+        return $p === 'Media Cleanup Pro' ? sprintf(__('%s or Clearyvo Pro', 'clearyvo-media-cleanup'), $p) : $p;
+    }
+
+    /** Small "available in Media Cleanup Pro or Clearyvo Pro" note for a locked feature. Escaped HTML. */
     static function lock_note($feature) {
-        $t = sprintf(/* translators: %s: name of a Pro package */ __('Available in %s', 'clearyvo-media-cleanup'), self::pro_product());
+        $t = sprintf(/* translators: %s: name of a Pro package */ __('Available in %s', 'clearyvo-media-cleanup'), self::pro_products());
         $u = self::upgrade_url();
         return '<span class="wpmc-lock">' . ($u !== '' ? '<a href="' . esc_url($u) . '" target="_blank" rel="noopener">' . esc_html($t) . '</a>' : esc_html($t)) . '</span>';
     }

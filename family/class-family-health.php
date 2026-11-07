@@ -10,6 +10,8 @@ if (!defined('ABSPATH')) exit;
  *   counts     => ['critical' => int, 'warning' => int, 'notice' => int],
  *   issues     => [['severity' => critical|warning|notice, 'title', 'detail', 'object_label', 'object_url', 'fix_url'], ...],
  *   site_score => false   (shown with its own score, not averaged into the dial; also a catalog field)
+ *   hubs       => ['woo' => ['headline', 'todo', 'url', 'issues']]   (family 3.6.1: a checker listed in several hubs
+ *                 says something else in one hub's view; the score stays the same)
  * Long lists can come from the filter wpsitechecker_issues ($issues, $id, $limit) instead of the row.
  * A row without issues contributes one issue made from its score, headline and todo, so plugins of family 1.x/2.x
  * appear in "Fix these first" unchanged.
@@ -71,9 +73,27 @@ final class WPSiteChecker_Family_Health {
                 foreach (array_keys(self::SEVERITIES) as $k) $row['counts'][$k] = is_numeric($r['counts'][$k] ?? null) ? max(0, (int) $r['counts'][$k]) : 0;
             }
             if (isset($r['issues']) && is_array($r['issues'])) $row['issues'] = array_slice($r['issues'], 0, 50);
+            // Family 3.6.1: what a checker of several hubs says in one hub's view ('hubs' => [hub => headline, todo, url,
+            // issues]); applied by in_view().
+            if (isset($r['hubs']) && is_array($r['hubs'])) {
+                foreach ($r['hubs'] as $hk => $v) {
+                    if (!is_string($hk) || !is_array($v)) continue;
+                    $o = [];
+                    foreach (['headline', 'todo'] as $k) if (array_key_exists($k, $v)) $o[$k] = self::text($v[$k]);
+                    if (isset($v['url']) && is_string($v['url'])) $o['url'] = $v['url'];
+                    if (isset($v['issues']) && is_array($v['issues'])) $o['issues'] = array_slice($v['issues'], 0, 50);
+                    if ($o) $row['hubs'][sanitize_key($hk)] = $o;
+                }
+            }
             $out[$id] = $row;
         }
         return $out;
+    }
+
+    /** Family 3.6.1: a row as one hub's view shows it (its 'hubs' entry for that hub replaces headline, todo, url, issues). */
+    static function in_view(array $row, $hub) {
+        if (empty($row['hubs'][$hub]) || !is_array($row['hubs'][$hub])) return $row;
+        return array_merge($row, $row['hubs'][$hub]);
     }
 
     /** Is this tool averaged into the site score? (catalog field, overridden by its row) */

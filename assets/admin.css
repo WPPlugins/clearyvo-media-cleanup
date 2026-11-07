@@ -100,3 +100,8 @@
 
 .wpmc-cta .button-hero { max-inline-size: 100%; block-size: auto; white-space: normal; text-align: start; }
 .wpmc-toolbar .button.button-link-delete { color: #b32d2e; border-color: #b32d2e; }
+/* 1.24.0: Unused in Library – the item (title, path, facts) gets the room; the reason wraps in a narrower column. */
+.wpmc-unused .column-file { min-width: 240px; }
+.wpmc-unused .column-reason { width: 30%; color: #50575e; }
+.wpmc-unused .column-file strong { display: block; }
+.wpmc-where-looked ul { list-style: disc; margin-left: 20px; }
