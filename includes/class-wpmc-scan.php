@@ -38,6 +38,14 @@ final class WPMC_Scan {
     const NUM_KEY_DENY = '/(?:^|_)(?:count|order|sales|total|level|rating|price|stock|qty|quantity|time|date|version|views|position|priority|parent|width|height|size|limit|number|year|month|day|hour|minute)s?$/i';
     const THEME_FILE_CAP = 4000;
 
+    /**
+     * 1.24.2: options that are a background work queue, not a use. WooCommerce's thumbnail regeneration
+     * (WC_Regenerate_Images_Request, a WP_Background_Process) keeps the attachment IDs it still has to regenerate in
+     * temporary options wc_regenerate_images_batch_<hash> ("attachment_id";i:12;), which looked like 12 being used.
+     * Skipped by the scan and by the live re-check before a move (WPMC_Unused). Everything else stays a use.
+     */
+    const QUEUE_OPT = 'wc_regenerate_images_batch_';
+
     static function job() { $j = get_option(self::OPT); return is_array($j) ? $j : null; }
     static function last() { $l = get_option(self::LAST); return is_array($l) ? $l : null; }
     private static function save($j) { update_option(self::OPT, $j, false); }
@@ -422,8 +430,8 @@ final class WPMC_Scan {
                     $rows = $wpdb->get_results($wpdb->prepare("SELECT meta_id AS i, post_id AS o, meta_key AS k, meta_value AS v FROM %i WHERE meta_id>%d AND meta_key NOT IN ('_wp_attached_file','_wp_attachment_metadata','_wp_attachment_backup_sizes','_wp_attachment_context','_edit_lock','_edit_last') AND meta_value<>'' ORDER BY meta_id LIMIT 300", $wpdb->postmeta, $j['cur']));
                     break;
                 case 'options':
-                    $rows = $wpdb->get_results($wpdb->prepare("SELECT option_id AS i, 0 AS o, option_name AS k, option_value AS v FROM %i WHERE option_id>%d AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s ORDER BY option_id LIMIT 100",
-                        $wpdb->options, $j['cur'], $wpdb->esc_like('_transient_') . '%', $wpdb->esc_like('_site_transient_') . '%', $wpdb->esc_like('wpmc_') . '%'));
+                    $rows = $wpdb->get_results($wpdb->prepare("SELECT option_id AS i, 0 AS o, option_name AS k, option_value AS v FROM %i WHERE option_id>%d AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s ORDER BY option_id LIMIT 100",
+                        $wpdb->options, $j['cur'], $wpdb->esc_like('_transient_') . '%', $wpdb->esc_like('_site_transient_') . '%', $wpdb->esc_like('wpmc_') . '%', '%' . $wpdb->esc_like(self::QUEUE_OPT) . '%'));
                     break;
                 case 'termmeta':
                     $rows = $wpdb->get_results($wpdb->prepare("SELECT meta_id AS i, term_id AS o, meta_key AS k, meta_value AS v FROM %i WHERE meta_id>%d ORDER BY meta_id LIMIT 300", $wpdb->termmeta, $j['cur']));

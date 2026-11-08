@@ -34,18 +34,19 @@ if (!defined('ABSPATH')) exit;
  */
 final class WPSiteChecker_Family {
     const SLUG = 'wpsitechecker';
-    const VERSION = '3.6.3';
+    const VERSION = '3.6.4';
     const SITE = 'https://wp-sitechecker.com/';
     const LEGACY_SLUG = 'wp-sitechecker';   // menu slug of Site Toolkit 0.1–0.6 and of the first separate checkers
 
     static function init() {
-        foreach (['copies', 'lock', 'menu', 'health', 'ui', 'review', 'hub'] as $f) require_once __DIR__ . '/class-family-' . $f . '.php';
+        foreach (['copies', 'lock', 'menu', 'health', 'ui', 'review', 'hub', 'merged'] as $f) require_once __DIR__ . '/class-family-' . $f . '.php';
         WPSiteChecker_UI::maybe_alias();   // family 3.1: Clearyvo_UI for ported Core-style code, only when it clashes with nothing
         // English only: the newest copy's domain list (the loader's function is defined by whichever copy came first).
         remove_filter('override_load_textdomain', 'wpsitechecker_english_only', 10);
         add_filter('override_load_textdomain', [__CLASS__, 'english_only'], 10, 2);
         WPSiteChecker_Family_Menu::init();
         WPSiteChecker_Family_Review::init();   // family 3.4.4: the WordPress.org review request (one checker at a time)
+        WPSiteChecker_Family_Merged::init();   // family 3.6.4: "Your Clearyvo plugins are now together under Clearyvo Hub" (once)
         add_action('admin_notices', [__CLASS__, 'outdated_notice']);
         add_action('network_admin_notices', [__CLASS__, 'outdated_notice']);
         // Checkers that a separate plugin provides start now (priority 0), the newest copy of each.
@@ -501,13 +502,26 @@ final class WPSiteChecker_Family {
     static function hubs() {
         $woo = class_exists('WooCommerce', false);
         return [
-            'site' => ['slug' => self::SLUG, 'modules' => 'wp-sitechecker-modules', 'id' => 'sitechecker', 'name' => 'Site Toolkit', 'score' => 'Site health',
+            // Family 3.6.4: the merged site menu is labelled "Clearyvo Hub" (owner 2026-11-08); the product stays Site Toolkit.
+            'site' => ['slug' => self::SLUG, 'modules' => 'wp-sitechecker-modules', 'id' => 'sitechecker', 'name' => 'Clearyvo Hub', 'score' => 'Site health',
                 'position' => 80, 'cap' => is_network_admin() ? 'manage_network_options' : 'edit_posts', 'running' => self::hub_active(), 'requires' => []],
             // Right after the WooCommerce menu (55.5). Shop managers see it; without WooCommerce (no manage_woocommerce
             // capability) administrators still reach it and see what is missing.
             'woo'  => ['slug' => self::STORE_SLUG, 'modules' => 'cvst-checkers', 'id' => 'storetoolkit', 'name' => 'Store Toolkit', 'score' => 'Store health',
                 'position' => '55.8', 'cap' => $woo ? 'manage_woocommerce' : 'manage_options', 'running' => self::store_hub_active(), 'requires' => ['woocommerce']],
         ];
+    }
+
+    /**
+     * Family 3.6.4: the label of a hub's merged top-level menu, its Site health page title, page header and breadcrumb:
+     * "Clearyvo Hub" for the site hub (owner 2026-11-08: users who never installed Site Toolkit did not recognise a
+     * "Site Toolkit" menu and thought their plugins were gone). The WordPress.org product keeps its name, Clearyvo Site
+     * Toolkit (host()['name']). The store hub keeps "Store Toolkit". Slugs and addresses are unchanged.
+     *
+     * @param string $key Hub key.
+     */
+    static function hub_label($key = 'site') {
+        return $key === 'woo' ? __('Store Toolkit', 'clearyvo-media-cleanup') : __('Clearyvo Hub', 'clearyvo-media-cleanup');
     }
 
     /** One hub (unknown keys: the site hub). */
@@ -1306,8 +1320,10 @@ final class WPSiteChecker_Family {
     static function menu() {
         if (self::show('site')) {
             $cap = self::hub('site')['cap'];
-            add_menu_page(__('Site Toolkit', 'clearyvo-media-cleanup'), __('Site Toolkit', 'clearyvo-media-cleanup'), $cap, self::SLUG, [__CLASS__, 'render'], self::icon('hub'), 80);
-            add_submenu_page(self::SLUG, __('Site Toolkit', 'clearyvo-media-cleanup'), __('Site health', 'clearyvo-media-cleanup'), $cap, self::SLUG, [__CLASS__, 'render']);
+            // Family 3.6.4: labelled "Clearyvo Hub" (hub_label()), same slug as before, so old links and bookmarks work.
+            $label = self::hub_label('site');
+            add_menu_page($label, $label, $cap, self::SLUG, [__CLASS__, 'render'], self::icon('hub'), 80);
+            add_submenu_page(self::SLUG, $label, __('Site health', 'clearyvo-media-cleanup'), $cap, self::SLUG, [__CLASS__, 'render']);
         }
         // Family 3.5: the Store Toolkit menu (WooCommerce checkers), right after the WooCommerce menu. Not in the network
         // admin: WooCommerce has no network screens.
@@ -1617,7 +1633,7 @@ final class WPSiteChecker_Family {
             ? __('The WooCommerce checkers have their own menu and Store health score.', 'clearyvo-media-cleanup')
             : __('The checkers of the whole site have their own menu and Site health score.', 'clearyvo-media-cleanup');
         $name = $other === 'woo' ? __('Clearyvo Store Toolkit', 'clearyvo-media-cleanup') : __('Clearyvo Site Toolkit', 'clearyvo-media-cleanup');
-        $open = $other === 'woo' ? __('Open Store Toolkit', 'clearyvo-media-cleanup') : __('Open Site Toolkit', 'clearyvo-media-cleanup');
+        $open = $other === 'woo' ? __('Open Store Toolkit', 'clearyvo-media-cleanup') : __('Open Clearyvo Hub', 'clearyvo-media-cleanup');   // 3.6.4: the menu's label
         return '<div class="cvf-hub-link">' . self::logo($h['id'], 28) . '<p><strong>' . esc_html($name) . '</strong> <span>' . esc_html($text) . '</span></p>'
             . '<a class="button button-small" href="' . esc_url(self::admin_url('admin.php?page=' . $h['slug'])) . '">' . esc_html($open) . '</a></div>';
     }
@@ -1646,8 +1662,13 @@ final class WPSiteChecker_Family {
         } else {
             $host = self::host();
             $ver = $host['version'];
+            // Family 3.6.4: the generic title is "Clearyvo Hub", like the menu. With the Site Toolkit plugin (or a Site
+            // Toolkit 0.x bundle) as host, the product and its version follow it ("Site Toolkit 1.0.2"); a host with its
+            // own name (Clearyvo Pro) keeps that name as the title.
+            $own = $host['name'] !== '' && $host['name'] !== 'Site Toolkit';
+            if (!$own && $host['name'] !== '' && $ver !== '') $ver = $host['name'] . ' ' . $ver;
             WPSiteChecker_UI::page_open('sitechecker', [
-                'title'        => $host['name'] !== '' && $host['name'] !== 'Site Toolkit' ? $host['name'] : __('Site Toolkit', 'clearyvo-media-cleanup'),
+                'title'        => $own ? $host['name'] : self::hub_label('site'),
                 'version'      => $ver,
                 'show_version' => $ver !== '',
                 'edition'      => self::pro_full() ? 'Pro' : 'Free',

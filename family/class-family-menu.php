@@ -161,7 +161,7 @@ final class WPSiteChecker_Family_Menu {
             $tabs .= '<a class="nav-tab' . ($cur ? ' nav-tab-active' : '') . '" href="' . esc_url(WPSiteChecker_Family::admin_url('admin.php?page=' . $slug)) . '"' . ($cur ? ' aria-current="page"' : '') . '>' . esc_html($label) . '</a>';
         }
         $group = (string) ($labels[$g] ?? '');
-        $home = $hub === 'woo' ? __('Store Toolkit', 'clearyvo-media-cleanup') : __('Site Toolkit', 'clearyvo-media-cleanup');
+        $home = WPSiteChecker_Family::hub_label($hub);   // family 3.6.4: Clearyvo Hub (site), Store Toolkit (woo)
         WPSiteChecker_Family::out('<div class="wpsc-group-nav"><p class="wpsc-crumbs"><a href="' . esc_url(WPSiteChecker_Family::admin_url('admin.php?page=' . $h['slug'])) . '">' . esc_html($home) . '</a> <span aria-hidden="true">/</span> ' . esc_html($group) . '</p>'
             . '<nav class="nav-tab-wrapper wpsc-group-tabs" aria-label="' . esc_attr(sprintf(/* translators: %s: name of a group of checkers */ __('Checkers in %s', 'clearyvo-media-cleanup'), $group)) . '">' . $tabs . '</nav></div>');
     }

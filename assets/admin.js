@@ -58,7 +58,8 @@
   }
   async function runScan(fresh) {
     if (busy) return; busy = true;
-    $$('#wpmc-scan-start,#wpmc-scan-resume,#wpmc-scan-cancel,[data-wpmc="run-safe"]').forEach(function (b) { b.disabled = true; });
+    $$('#wpmc-scan-start,#wpmc-scan-resume,#wpmc-scan-cancel,[data-wpmc="run-safe"],button[data-wpmc^="scan-"]').forEach(function (b) { b.disabled = true; });
+    var st = $('#wpmc-status'); if (st && st.scrollIntoView) st.scrollIntoView({ block: 'center' });   // the progress is in view
     try {
       if (fresh) { setStatus(T.starting); setBar(0); await post('wpmc_scan_start'); }
       var r;
@@ -72,16 +73,24 @@
     } catch (e) {
       setStatus(f(T.error, e.message));
       busy = false;
-      $$('#wpmc-scan-start,#wpmc-scan-resume,#wpmc-scan-cancel,[data-wpmc="run-safe"]').forEach(function (b) { b.disabled = false; });
+      $$('#wpmc-scan-start,#wpmc-scan-resume,#wpmc-scan-cancel,[data-wpmc="run-safe"],button[data-wpmc^="scan-"]').forEach(function (b) { b.disabled = false; });
     }
   }
   var el;
   if ((el = $('#wpmc-scan-start'))) el.addEventListener('click', function () { runScan(true); });
   if ((el = $('#wpmc-scan-resume'))) el.addEventListener('click', function () { runScan(false); });
-  if ((el = $('#wpmc-scan-cancel'))) el.addEventListener('click', function () {
+  function cancelScan() {
     if (!confirm(T.cancelConfirm)) return;
-    post('wpmc_scan_cancel').then(function () { location.reload(); }, function (e) { setStatus(f(T.error, e.message)); });
-  });
+    post('wpmc_scan_cancel').then(function () { location.reload(); }, function (e) { setStatus(f(T.error, e.message)); qStatus(f(T.error, e.message)); });
+  }
+  if ((el = $('#wpmc-scan-cancel'))) el.addEventListener('click', cancelScan);
+  // 1.24.2: "Scan now" / "Resume the scan" of a list opens the Overview with the scan started at once (the page
+  // checked the link's nonce and left this marker). The address loses the parameters, so a reload does not start it again.
+  var auto = $('[data-wpmc-auto]');
+  if (auto) {
+    try { var u = new URL(location.href); u.searchParams.delete('wpmc_scan'); u.searchParams.delete('_wpnonce'); history.replaceState(null, '', u.toString()); } catch (e0) { /* old browser: the address keeps them */ }
+    if ($('#wpmc-scan-resume')) runScan(false); else if ($('#wpmc-scan-start')) runScan(true);
+  }
 
   // ---- selection --------------------------------------------------------------------
   function boxes() { return $$('.wpmc-cb'); }
@@ -205,6 +214,14 @@
     var b = e.target.closest ? e.target.closest('[data-wpmc]') : null;
     if (!b) return;
     var a = b.dataset.wpmc;
+    // 1.24.2: the buttons of the "you cannot remove files now" notice and selection bar. Where the scan bar is on the
+    // page (Overview) the scan runs here; elsewhere the link opens the Overview, which starts it.
+    if (a === 'scan-now' || a === 'scan-resume') {
+      var resume = $('#wpmc-scan-resume'), start = $('#wpmc-scan-start');
+      if (resume || (a === 'scan-now' && start)) { e.preventDefault(); runScan(!resume); }
+      return;
+    }
+    if (a === 'scan-cancel') { e.preventDefault(); cancelScan(); return; }
     if (a === 'select-page') { boxes().forEach(function (x) { x.checked = true; }); updateCount(); }
     else if (a === 'clear') { boxes().forEach(function (x) { x.checked = false; }); updateCount(); }
     else if (a === 'run') {

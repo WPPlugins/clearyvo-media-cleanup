@@ -322,12 +322,66 @@ final class WPMC_Admin {
 
     /** Checkbox of a proposed file: ticked from the start, unless the user un-ticked it (kept on the server, so it holds on every page). */
     static function pick_box($r) {
+        $off = self::blocked() !== '';   // 1.24.2: nothing can be moved now (outdated scan…): the box cannot be ticked
         if (self::bulk_cat((string) ($r->cat ?? ''))) {   // Media Cleanup Pro: ticked from the start, held across pages
             $h = WPMC_Bulk::pick_box($r);
             /* translators: %s: file path */
-            return strpos($h, 'aria-label') === false ? preg_replace('/^<input /', '<input aria-label="' . esc_attr(sprintf(__('Select %s', 'clearyvo-media-cleanup'), (string) ($r->path ?? ''))) . '" ', $h) : $h;
+            if (strpos($h, 'aria-label') === false) $h = preg_replace('/^<input /', '<input aria-label="' . esc_attr(sprintf(__('Select %s', 'clearyvo-media-cleanup'), (string) ($r->path ?? ''))) . '" ', $h);
+            return $off && strpos($h, ' disabled') === false ? preg_replace('/^<input /', '<input disabled ', $h) : $h;
         }
-        return '<input type="checkbox" class="wpmc-cb" value="' . (int) $r->id . '" data-size="' . (int) $r->size . '" aria-label="' . esc_attr(sprintf(/* translators: %s: file path */ __('Select %s', 'clearyvo-media-cleanup'), (string) ($r->path ?? $r->rel_path ?? ''))) . '">';
+        return '<input type="checkbox" class="wpmc-cb" value="' . (int) $r->id . '" data-size="' . (int) $r->size . '"' . ($off ? ' disabled' : '') . ' aria-label="' . esc_attr(sprintf(/* translators: %s: file path */ __('Select %s', 'clearyvo-media-cleanup'), (string) ($r->path ?? $r->rel_path ?? ''))) . '">';
+    }
+
+    // ---- blocked state (1.24.2) ----------------------------------------------------------
+
+    private static $blocked = null;
+
+    /** WPMC_Quarantine::blocked_code() of this request: '' = files can be moved; 'job', 'none', 'ref' or 'old' = not now. */
+    static function blocked() {
+        if (self::$blocked === null) self::$blocked = (string) WPMC_Quarantine::blocked_code();
+        return self::$blocked;
+    }
+
+    /**
+     * Link of "Scan now" / "Resume the scan": the Overview, where the scan starts at once. The nonce makes sure only a
+     * click on this page starts it; the scan itself only reads.
+     */
+    private static function scan_url($what) {
+        return self::url(['wpmc_scan' => $what, '_wpnonce' => wp_create_nonce('wpmc_autoscan')]);
+    }
+
+    /** The buttons that end the blocked state: Scan now, or Resume / Cancel for an unfinished scan. */
+    private static function blocked_buttons($code) {
+        if ($code === 'job') {
+            return WPSiteChecker_UI::button_html(['label' => __('Resume the scan', 'clearyvo-media-cleanup'), 'primary' => true, 'url' => self::scan_url('resume'), 'attrs' => ['data-wpmc' => 'scan-resume']])
+                . ' ' . WPSiteChecker_UI::button_html(['label' => __('Cancel the scan', 'clearyvo-media-cleanup'), 'attrs' => ['data-wpmc' => 'scan-cancel']]);
+        }
+        return WPSiteChecker_UI::button_html(['label' => __('Scan now', 'clearyvo-media-cleanup'), 'primary' => true, 'url' => self::scan_url('start'), 'attrs' => ['data-wpmc' => 'scan-now']]);
+    }
+
+    /** Prominent notice at the top of the Overview and of every list while nothing can be moved, with the button that ends it. */
+    private static function blocked_notice() {
+        $code = self::blocked();
+        if ($code === '') return;
+        $tone = $code === 'ref' ? 'error' : ($code === 'none' ? 'info' : 'warning');
+        $list = [];
+        if ($code === 'ref') { $last = WPMC_Scan::last(); $list = array_slice(array_map('strval', (array) ($last['incomplete'] ?? [])), 0, 5); }
+        if ($code === 'job' && ($job = WPMC_Scan::job())) $list = [WPMC_Scan::message($job)];
+        // "inline": stays here, at the top of the view, instead of being moved up to the page header by WordPress.
+        $h = '<div class="notice notice-' . esc_attr($tone) . ' inline cvf-notice wpmc-blocked" data-blocked="' . esc_attr($code) . '"><p><strong>' . esc_html(WPMC_Quarantine::blocked_text($code)) . '</strong></p>';
+        if ($list) {
+            $h .= '<ul class="cvf-notice__list">';
+            foreach ($list as $line) $h .= '<li>' . esc_html($line) . '</li>';
+            $h .= '</ul>';
+        }
+        WPSiteChecker_UI::html($h . '<p class="wpmc-blocked__actions">' . self::blocked_buttons($code) . '</p></div>');
+    }
+
+    /** Contents of the selection bar of a list while nothing can be moved: the same message and button as the notice (also used by Media Cleanup Pro). */
+    static function blocked_bar() {
+        $code = self::blocked();
+        if ($code === '') return;
+        WPSiteChecker_UI::html('<span class="wpmc-blocked-msg"><strong>' . esc_html(WPMC_Quarantine::blocked_text($code)) . '</strong></span><span class="sp"></span>' . self::blocked_buttons($code));
     }
 
     /**
@@ -421,6 +475,7 @@ final class WPMC_Admin {
     }
 
     private static function status_html($decision) {
+        if ($decision === 'candidate' && self::blocked() !== '') return WPSiteChecker_UI::status_badge_html(__('Scan again first', 'clearyvo-media-cleanup'), 'neutral');   // 1.24.2
         $tones = ['keep' => 'good', 'candidate' => 'warning', 'similar' => 'notice', 'protected' => 'neutral', 'quarantined' => 'neutral'];
         return WPSiteChecker_UI::status_badge_html(self::status_label($decision), $tones[$decision] ?? 'neutral');
     }
@@ -459,7 +514,7 @@ final class WPMC_Admin {
     static function badge_text($decision) {
         switch ($decision) {
             case 'keep':        return __('KEEP', 'clearyvo-media-cleanup');
-            case 'candidate':   return __('CAN BE REMOVED', 'clearyvo-media-cleanup');
+            case 'candidate':   return self::blocked() !== '' ? __('SCAN AGAIN FIRST', 'clearyvo-media-cleanup') : __('CAN BE REMOVED', 'clearyvo-media-cleanup');
             case 'similar':     return __('NOT VERIFIED', 'clearyvo-media-cleanup');
             case 'protected':   return __('LEFT ALONE', 'clearyvo-media-cleanup');
             case 'quarantined': return __('IN QUARANTINE', 'clearyvo-media-cleanup');
@@ -505,6 +560,7 @@ final class WPMC_Admin {
         $items = self::views($view, $d, $h, $qn);
         WPSiteChecker_UI::subnav($items, $view === '' ? 'overview' : $view, 'view', __('Media Cleanup views', 'clearyvo-media-cleanup'));
         self::$pagers = 0;
+        if ($view === '' || isset(self::lists()[$view])) self::blocked_notice();   // 1.24.2: why nothing can be moved, and the way out
         switch ($view) {
             case '':           self::overview($last, $d, $h, $qn); break;
             case 'orphan':     self::view_orphans($last); break;
@@ -541,8 +597,7 @@ final class WPMC_Admin {
     /** "Scan images" (or, after an interrupted scan, "Continue the scan" and "Stop and discard"), its status line and progress. */
     private static function scan_bar($last) {
         $job = WPMC_Scan::job();
-        if ($job) {
-            WPSiteChecker_UI::notice(__('A scan was interrupted.', 'clearyvo-media-cleanup') . ' ' . WPMC_Scan::message($job), 'warning', false);
+        if ($job) {   // the notice at the top of the view says so (blocked_notice())
             $buttons = [['label' => __('Continue the scan', 'clearyvo-media-cleanup'), 'primary' => true, 'id' => 'wpmc-scan-resume'], ['label' => __('Stop and discard', 'clearyvo-media-cleanup'), 'id' => 'wpmc-scan-cancel']];
             $note = __('Keep this page open while the scan runs. If you close it, you can continue later.', 'clearyvo-media-cleanup');
         } else {
@@ -588,18 +643,15 @@ final class WPMC_Admin {
             ['label' => __('Image files scanned', 'clearyvo-media-cleanup'), 'value' => $last ? (int) $last['total'][0] : null, 'tone' => 'neutral', 'hint' => $last ? sprintf(__('%s in total', 'clearyvo-media-cleanup'), self::sz($last['total'][1])) : ''],
         ]);
         self::scan_bar($last);
+        $auto = self::nav_arg('wpmc_scan');   // "Scan now" / "Resume the scan" of a list: start at once
+        if (in_array($auto, ['start', 'resume'], true) && isset($_GET['_wpnonce']) && wp_verify_nonce(sanitize_text_field(wp_unslash($_GET['_wpnonce'])), 'wpmc_autoscan')) WPSiteChecker_UI::html('<div hidden data-wpmc-auto="' . esc_attr($auto) . '"></div>');
         if (!$last) {
             WPSiteChecker_UI::heading(__('What can be removed', 'clearyvo-media-cleanup'), 'wpmc-lists-title');
             WPSiteChecker_UI::empty_not_run(__('Media Cleanup', 'clearyvo-media-cleanup'), $job ? __('Continue the scan', 'clearyvo-media-cleanup') : self::BUTTON, 'scan');
             self::bottom();
             return;
         }
-        $blocked = WPMC_Quarantine::blocked_reason();
-        if ($blocked && empty($last['ref_ok'])) {
-            WPSiteChecker_UI::notice(__('Nothing can be removed after this scan: the plugin could not check everywhere whether the images are used, so to be safe it does not move anything. The reason:', 'clearyvo-media-cleanup'), 'error', false, (array) ($last['incomplete'] ?? []));
-        } elseif ($blocked && !$job) {
-            WPSiteChecker_UI::notice($blocked, 'warning', false);
-        }
+        $blocked = self::blocked() !== '';   // the notice at the top says why (blocked_notice())
 
         WPSiteChecker_UI::heading(__('What can be removed', 'clearyvo-media-cleanup'), 'wpmc-lists-title');
         if (!isset($last['unused'])) WPSiteChecker_UI::notice(__('New in this version: Media Library images that are not used anywhere. Scan again to find them.', 'clearyvo-media-cleanup'), 'info', false);
@@ -614,11 +666,16 @@ final class WPMC_Admin {
                 $review = in_array($key, ['similar', 'regdup'], true);
                 if (($review || $key === 'attached') && !$v[0]) continue;   // review-only lists appear when they have something
                 $sev = $v[0] ? ($review ? 'notice' : $def['sev']) : 'ok';
-                if ($key === 'heavy') $status = $v[0] ? WPSiteChecker_UI::status_badge_html(__('Slows pages down', 'clearyvo-media-cleanup'), 'warning') : WPSiteChecker_UI::none_html(__('Nothing found', 'clearyvo-media-cleanup'));
-                elseif ($review) $status = WPSiteChecker_UI::status_badge_html(__('Review only, never moved', 'clearyvo-media-cleanup'), 'neutral');
-                elseif (!$v[0]) $status = WPSiteChecker_UI::none_html(__('Nothing found', 'clearyvo-media-cleanup'));
-                elseif (in_array($key, ['visual', 'orig', 'unused', 'attached'], true)) $status = WPSiteChecker_UI::status_badge_html(__('Check, then remove', 'clearyvo-media-cleanup'), 'notice');
-                else $status = WPSiteChecker_UI::status_badge_html(__('Safe to remove', 'clearyvo-media-cleanup'), 'good');
+                if (!$v[0]) $badge = null;
+                elseif ($key === 'heavy') $badge = [__('Slows pages down', 'clearyvo-media-cleanup'), 'warning'];
+                elseif ($review) $badge = [__('Review only, never moved', 'clearyvo-media-cleanup'), 'neutral'];
+                elseif ($blocked) $badge = [__('Scan again first', 'clearyvo-media-cleanup'), 'neutral'];   // 1.24.2: nothing can be moved now
+                elseif (in_array($key, ['visual', 'orig', 'unused', 'attached'], true)) $badge = [__('Check, then remove', 'clearyvo-media-cleanup'), 'notice'];
+                else $badge = [__('Safe to remove', 'clearyvo-media-cleanup'), 'good'];
+                // 1.24.2: the status is a link to the list (the same as the Actions button), so it is not a button that does nothing.
+                /* translators: %1$s: status, e.g. "Safe to remove", %2$s: list name */
+                $status = $badge ? '<a class="wpmc-status-link" href="' . esc_url(self::url(['view' => $key])) . '" aria-label="' . esc_attr(sprintf(__('%1$s: open the list "%2$s"', 'clearyvo-media-cleanup'), $badge[0], $def['title'])) . '">' . WPSiteChecker_UI::status_badge_html($badge[0], $badge[1]) . '</a>'
+                    : WPSiteChecker_UI::none_html(__('Nothing found', 'clearyvo-media-cleanup'));
                 $btn = $v[0] ? WPSiteChecker_UI::button_html(['label' => in_array($key, ['visual', 'unused', 'attached'], true) ? __('Review and choose', 'clearyvo-media-cleanup') : __('Show the list', 'clearyvo-media-cleanup'), 'url' => self::url(['view' => $key]), 'small' => true]) : WPSiteChecker_UI::none_html(__('No action', 'clearyvo-media-cleanup'));
                 $rows .= '<tr data-list="' . esc_attr($key) . '"><td class="column-severity">' . WPSiteChecker_UI::severity_badge_html($sev) . '</td>'
                     . '<td class="column-item"><strong>' . esc_html($def['title']) . '</strong><span class="cvf-detail">' . esc_html($def['desc']) . '</span></td>'
@@ -785,10 +842,10 @@ final class WPMC_Admin {
         $page = max(1, absint(self::nav_arg('paged')));
         $rows = $wpdb->get_results($wpdb->prepare("SELECT o.*, m.path AS main_path, m.size AS main_size, m.w AS mw, m.h AS mh FROM %i o LEFT JOIN %i m ON m.att_id=o.att_id AND m.role='original'
             WHERE o.decision='candidate' AND o.cat='orig' AND o.path LIKE %s ORDER BY o.size DESC, o.id LIMIT %d OFFSET %d", $t, $t, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::promo('lists');
         self::pager($total, self::PER_PAGE, $page, 'orig');
         self::files_table($rows, true, 'orig');
         self::pager($total, self::PER_PAGE, $page, 'orig');
+        self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
     }
 
     /**
@@ -824,10 +881,9 @@ final class WPMC_Admin {
 
     /** Selection bar of a list of proposed files: selection, retention, the move button (Clearyvo Pro: held across pages). */
     static function toolbar($cat) {
-        $why = WPMC_Quarantine::blocked_reason();
-        echo '<div class="wpmc-toolbar">';
-        if ($why) {
-            echo '<strong>' . esc_html($why) . '</strong>';
+        echo '<div class="wpmc-toolbar' . (self::blocked() !== '' ? ' wpmc-toolbar--blocked' : '') . '">';
+        if (self::blocked() !== '') {
+            self::blocked_bar();   // 1.24.2: the message and the way out (Scan now / Resume), not a lone text
         } elseif (!self::bulk_cat($cat)) {
             // Tick files by hand (this page at a time) and move the ticked ones.
             WPSiteChecker_UI::html(WPSiteChecker_UI::button_html(['label' => __('Select all on this page', 'clearyvo-media-cleanup'), 'attrs' => ['data-wpmc' => 'select-page']])
@@ -967,10 +1023,10 @@ final class WPMC_Admin {
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
         $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE cat=%s AND decision IN ('candidate','similar','protected') AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $cat, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::promo('lists');
         self::pager($total, self::PER_PAGE, $page, $cat);
         self::files_table($rows, $pick);
         self::pager($total, self::PER_PAGE, $page, $cat);
+        self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
     }
 
     private static function view_orphans($last) {
@@ -989,10 +1045,10 @@ final class WPMC_Admin {
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
         $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE decision='candidate' AND cat='orphan' AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::promo('lists');
         self::pager($total, self::PER_PAGE, $page, 'orphan');
         self::files_table($rows, true);
         self::pager($total, self::PER_PAGE, $page, 'orphan');
+        self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
     }
 
     // ---- unused Media Library items (1.24.0) -----------------------------------------------------------------
@@ -1036,10 +1092,10 @@ final class WPMC_Admin {
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
         $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE decision='candidate' AND cat=%s AND role='att' AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $cat, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        if (!$att) self::promo('lists');
         self::pager($total, self::PER_PAGE, $page, $cat);
         self::unused_table($rows);
         self::pager($total, self::PER_PAGE, $page, $cat);
+        if (!$att) self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
     }
 
     /** Table of listed Media Library items: check, preview, item (title, path, files, upload date, post), size, reason, action. */
@@ -1094,7 +1150,7 @@ final class WPMC_Admin {
         $items = [
             __('Content of every post, page, product, menu item and custom post type, including drafts, scheduled and private ones (not revisions): file names, URLs, image classes (wp-image-ID), image and gallery blocks, [gallery ids] and other shortcodes', 'clearyvo-media-cleanup') . $n('posts'),
             __('Custom fields: featured images, WooCommerce product galleries and variation images, ACF and other field plugins, and page-builder data (Elementor, Beaver Builder, Divi, Bricks, Oxygen and others)', 'clearyvo-media-cleanup') . $n('postmeta'),
-            __('Settings: classic and block widgets, theme settings (logo, header and background image), the site icon, and every other option except temporary ones', 'clearyvo-media-cleanup') . $n('options'),
+            __('Settings: classic and block widgets, theme settings (logo, header and background image), the site icon, and every other option except temporary ones and WooCommerce\'s thumbnail regeneration queue', 'clearyvo-media-cleanup') . $n('options'),
             __('Category and term data, such as WooCommerce category images', 'clearyvo-media-cleanup') . $n('termmeta'),
             __('User data, such as profile pictures', 'clearyvo-media-cleanup') . $n('usermeta'),
             __('The active theme\'s files and CSS files in uploads', 'clearyvo-media-cleanup') . $n('files'),
@@ -1153,6 +1209,14 @@ final class WPMC_Admin {
         $lp = self::list_params('heavy');
         $all = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected')))", $t, $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7]));
         $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected'))) AND path LIKE %s", $t, $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7], $like));
+        if ($all && !$pro) {
+            // 1.24.2: this list has no checkboxes in the free plugin, on purpose: say so where the selection bar would be.
+            $prod = WPMC_Edition::pro_product();
+            $line = $prod === 'Media Cleanup Pro' ? __('Information only: compressing and converting these images is part of Media Cleanup Pro (also included in Clearyvo Pro).', 'clearyvo-media-cleanup')
+                /* translators: %s: name of a Pro package */
+                : sprintf(__('Information only: compressing and converting these images is part of %s.', 'clearyvo-media-cleanup'), $prod);
+            WPSiteChecker_UI::html('<p class="wpmc-info-only">' . esc_html($line) . '</p>');
+        }
         if ($all) self::filters('heavy', true, $all);
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));

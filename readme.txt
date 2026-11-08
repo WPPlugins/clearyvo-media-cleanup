@@ -4,7 +4,7 @@ Tags: unused images, delete unused images, duplicate images, media cleaner, unus
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.24.1
+Stable tag: 1.24.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -52,7 +52,7 @@ Clearyvo Media Cleanup Pro is a separate add-on for larger libraries: it groups 
 
 = Part of the Clearyvo family =
 
-Focused plugins that each check one part of your site and share one Site Toolkit menu with a Site health score: broken links, SEO, PDFs, database cleanup, backups, speed and more. The free Site Toolkit plugin is the dashboard: one Site health score and one-click install of every checker. More at [wp-sitechecker.com](https://wp-sitechecker.com/).
+Focused plugins that each check one part of your site and share one Clearyvo Hub menu with a Site health score: broken links, SEO, PDFs, database cleanup, backups, speed and more. The free Site Toolkit plugin is the dashboard: one Site health score and one-click install of every checker. More at [wp-sitechecker.com](https://wp-sitechecker.com/).
 
 = How it works =
 
@@ -91,14 +91,14 @@ None. The scan, the quarantine and the restore run on your own server; your imag
 == Installation ==
 
 1. Install and activate the plugin.
-2. Open Media Cleanup in the admin menu (under Site Toolkit when other Clearyvo plugins are installed).
+2. Open Media Cleanup in the admin menu (under Clearyvo Hub when other Clearyvo plugins are installed).
 3. Run a scan, review the lists, then move the files you choose to the quarantine.
 
 == Frequently Asked Questions ==
 
 = How do I delete unused images in WordPress? =
 
-Open Media Cleanup in the admin menu (under Site Toolkit when other Clearyvo plugins are installed) and run a scan. The plugin lists images your site does not use – Media Library images nothing refers to, duplicate copies, old thumbnail sizes, backup folders and full-size originals – with the reason for each. Tick the ones you want to remove and move them to the quarantine. Images in use are never moved.
+Open Media Cleanup in the admin menu (under Clearyvo Hub when other Clearyvo plugins are installed) and run a scan. The plugin lists images your site does not use – Media Library images nothing refers to, duplicate copies, old thumbnail sizes, backup folders and full-size originals – with the reason for each. Tick the ones you want to remove and move them to the quarantine. Images in use are never moved.
 
 = How do I find duplicate images in the Media Library? =
 
@@ -150,6 +150,17 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 6. Unused in Library: Media Library images that nothing on the site uses, with a preview, all their files and the reason – moved to the quarantine with their Media Library entry kept, so a restore brings them back completely.
 
 == Changelog ==
+
+= 1.24.3 =
+* Admin menu: when two or more Clearyvo plugins are active, their shared menu is now called "Clearyvo Hub" (it was "Site Toolkit", which people who never installed Site Toolkit did not recognise) and has a new icon. The first time the menus merge on a site, administrators see a one-time notice naming the plugins that moved. Menu groups, pages and addresses are unchanged, so bookmarks keep working.
+* Shared Clearyvo framework 3.6.4.
+
+= 1.24.2 =
+* Clearer when files cannot be removed: when the last scan is older than 3 days (or unfinished, incomplete, or there is none yet), every list and the Overview show a notice at the top – "Your scan is outdated — you cannot remove files now. Please scan again." – with a Scan now button (Resume / Cancel for an unfinished scan). The selection bar of a list shows the same message and button, the checkboxes cannot be ticked, and files show "Scan again first" instead of "Can be removed".
+* Overview: the status labels in "What can be removed" are now links to their list, like the button next to them.
+* Lists: the selection bar with "Move selected to quarantine" comes first; the Pro banner moved below the list.
+* Heavy images: a line says that this list is information only in the free plugin.
+* WooCommerce: images waiting in WooCommerce's thumbnail regeneration queue (the temporary wc_regenerate_images_batch options) no longer count as used, so truly unused images show in "Unused in Library". The scan and the re-check before a move both skip that queue; everything else still counts as a use.
 
 = 1.24.1 =
 * Texts: Clearyvo Pro now includes Media Cleanup Pro. The "What Pro adds" box, the Pro banner above a list and the optimisation screen and the "Available in …" notes of the free edition say that these features come with Media Cleanup Pro or with Clearyvo Pro. Nothing else changes.
@@ -230,6 +241,12 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 * First release under the Clearyvo name (folder and text domain: clearyvo-media-cleanup). Settings and results of the earlier versions are kept; activating this plugin switches the earlier copy off.
 
 == Upgrade Notice ==
+
+= 1.24.3 =
+With other Clearyvo plugins, the shared admin menu is now called Clearyvo Hub (it was Site Toolkit). Pages and bookmarks keep working.
+
+= 1.24.2 =
+Clearer messages when a scan is outdated (with a Scan now button), status labels that link to their lists, and WooCommerce's thumbnail regeneration queue no longer hides unused images.
 
 = 1.24.1 =
 Text update only: Clearyvo Pro now includes the Media Cleanup Pro features. Nothing else changes.

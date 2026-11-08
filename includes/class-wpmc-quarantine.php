@@ -26,12 +26,33 @@ final class WPMC_Quarantine {
 
     /** Preconditions for any quarantine action. Returns null when allowed, otherwise the reason. */
     static function blocked_reason() {
+        $code = self::blocked_code();
+        return $code === '' ? null : self::blocked_text($code);
+    }
+
+    /**
+     * Why nothing can be moved right now (1.24.2): 'job' (a scan is unfinished; checked first, so an interrupted first
+     * scan offers Resume), 'none' (never scanned), 'ref' (the reference check was incomplete), 'old' (the scan is older
+     * than 3 days), or '' (moving is allowed).
+     */
+    static function blocked_code() {
+        if (WPMC_Scan::job()) return 'job';
         $last = WPMC_Scan::last();
-        if (!$last) return __('Run a scan first.', 'clearyvo-media-cleanup');
-        if (WPMC_Scan::job()) return __('A scan is unfinished. Finish or cancel it first.', 'clearyvo-media-cleanup');
-        if (empty($last['ref_ok'])) return __('The reference check was incomplete (see the scan summary), so nothing can be quarantined.', 'clearyvo-media-cleanup');
-        if (time() - (int) $last['ts'] > 3 * DAY_IN_SECONDS) return __('The scan is older than 3 days. Scan again before quarantining.', 'clearyvo-media-cleanup');
-        return null;
+        if (!$last) return 'none';
+        if (empty($last['ref_ok'])) return 'ref';
+        if (time() - (int) $last['ts'] > 3 * DAY_IN_SECONDS) return 'old';
+        return '';
+    }
+
+    /** The message of a blocked_code(): the same words in the notice, the list toolbar and the answer of a refused move. */
+    static function blocked_text($code) {
+        switch ($code) {
+            case 'job':  return __('A scan is unfinished — finish or cancel it. You cannot remove files until it is done.', 'clearyvo-media-cleanup');
+            case 'none': return __('Run a scan first — you cannot remove files until the images have been scanned.', 'clearyvo-media-cleanup');
+            case 'ref':  return __('The reference check was incomplete — you cannot remove files now. Please scan again.', 'clearyvo-media-cleanup');
+            case 'old':  return __('Your scan is outdated — you cannot remove files now. Please scan again.', 'clearyvo-media-cleanup');
+        }
+        return '';
     }
 
     // ---- live re-checks --------------------------------------------------------------

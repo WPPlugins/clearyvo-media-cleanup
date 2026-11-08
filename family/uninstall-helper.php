@@ -113,6 +113,7 @@ if (!function_exists('wpsitechecker_uninstall_family_options')) {
         }
         wpsitechecker_uninstall_each_site(function () { delete_option('wpsitechecker_csv_separator'); });
         if (function_exists('wpsitechecker_uninstall_review_data')) wpsitechecker_uninstall_review_data();   // family 3.4.4
+        if (function_exists('wpsitechecker_uninstall_merged_data')) wpsitechecker_uninstall_merged_data();   // family 3.6.4
         return true;
     }
 }
@@ -127,6 +128,19 @@ if (!function_exists('wpsitechecker_uninstall_review_data')) {
     function wpsitechecker_uninstall_review_data() {
         wpsitechecker_uninstall_each_site(function () { delete_option('wpsitechecker_review'); });
         delete_metadata('user', 0, 'wpsitechecker_review', '', true);
+    }
+}
+
+if (!function_exists('wpsitechecker_uninstall_merged_data')) {
+
+    /**
+     * Family 3.6.4: the data of the one-time "now together under Clearyvo Hub" notice – the site option
+     * wpsitechecker_hub_merged (every site) and the user meta wpsitechecker_hub_merged (every user). Called by
+     * wpsitechecker_uninstall_family_options() once no other Clearyvo plugin is installed.
+     */
+    function wpsitechecker_uninstall_merged_data() {
+        wpsitechecker_uninstall_each_site(function () { delete_option('wpsitechecker_hub_merged'); });
+        delete_metadata('user', 0, 'wpsitechecker_hub_merged', '', true);
     }
 }
 
