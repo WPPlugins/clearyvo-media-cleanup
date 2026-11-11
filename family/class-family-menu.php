@@ -156,12 +156,16 @@ final class WPSiteChecker_Family_Menu {
         foreach ($cat as $c) if (!empty($c['page']) && empty($c['retired'])) $names[$c['page']] = (string) ($c['menu'] ?? $c['name']);
         $tabs = '';
         foreach (self::$groups[$hub][$g] as $slug => $item) {
-            $label = $names[$slug] ?? wp_strip_all_tags((string) ($item[0] ?? $slug));
-            $cur = $slug === $p;
-            $tabs .= '<a class="nav-tab' . ($cur ? ' nav-tab-active' : '') . '" href="' . esc_url(WPSiteChecker_Family::admin_url('admin.php?page=' . $slug)) . '"' . ($cur ? ' aria-current="page"' : '') . '>' . esc_html($label) . '</a>';
+            // Family 3.6.6: a link to a page of another hub's menu (add_hub_links(): slug 'admin.php?page=…') is a URL already;
+            // 3.6.1–3.6.5 prefixed it again (admin.php?page=admin.php?page=…, an error page) when its group had a tab bar.
+            $link = strpos((string) $slug, '.php') !== false;
+            $page = $link && preg_match('/[?&]page=([^&#]+)/', (string) $slug, $m) ? $m[1] : (string) $slug;
+            $label = $names[$page] ?? wp_strip_all_tags((string) ($item[0] ?? $slug));
+            $cur = $page === $p;
+            $tabs .= '<a class="nav-tab' . ($cur ? ' nav-tab-active' : '') . '" href="' . esc_url(WPSiteChecker_Family::admin_url($link ? (string) $slug : 'admin.php?page=' . $slug)) . '"' . ($cur ? ' aria-current="page"' : '') . '>' . esc_html($label) . '</a>';
         }
         $group = (string) ($labels[$g] ?? '');
-        $home = WPSiteChecker_Family::hub_label($hub);   // family 3.6.4: Clearyvo Hub (site), Store Toolkit (woo)
+        $home = WPSiteChecker_Family::hub_label($hub);   // Clearyvo Hub (site, 3.6.4), Clearyvo Store (woo, 3.6.5)
         WPSiteChecker_Family::out('<div class="wpsc-group-nav"><p class="wpsc-crumbs"><a href="' . esc_url(WPSiteChecker_Family::admin_url('admin.php?page=' . $h['slug'])) . '">' . esc_html($home) . '</a> <span aria-hidden="true">/</span> ' . esc_html($group) . '</p>'
             . '<nav class="nav-tab-wrapper wpsc-group-tabs" aria-label="' . esc_attr(sprintf(/* translators: %s: name of a group of checkers */ __('Checkers in %s', 'clearyvo-media-cleanup'), $group)) . '">' . $tabs . '</nav></div>');
     }

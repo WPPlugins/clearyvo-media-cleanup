@@ -34,7 +34,7 @@ if (!defined('ABSPATH')) exit;
  */
 final class WPSiteChecker_Family {
     const SLUG = 'wpsitechecker';
-    const VERSION = '3.6.4';
+    const VERSION = '3.6.6';
     const SITE = 'https://wp-sitechecker.com/';
     const LEGACY_SLUG = 'wp-sitechecker';   // menu slug of Site Toolkit 0.1–0.6 and of the first separate checkers
 
@@ -507,7 +507,7 @@ final class WPSiteChecker_Family {
                 'position' => 80, 'cap' => is_network_admin() ? 'manage_network_options' : 'edit_posts', 'running' => self::hub_active(), 'requires' => []],
             // Right after the WooCommerce menu (55.5). Shop managers see it; without WooCommerce (no manage_woocommerce
             // capability) administrators still reach it and see what is missing.
-            'woo'  => ['slug' => self::STORE_SLUG, 'modules' => 'cvst-checkers', 'id' => 'storetoolkit', 'name' => 'Store Toolkit', 'score' => 'Store health',
+            'woo'  => ['slug' => self::STORE_SLUG, 'modules' => 'cvst-checkers', 'id' => 'storetoolkit', 'name' => 'Clearyvo Store', 'score' => 'Store health',
                 'position' => '55.8', 'cap' => $woo ? 'manage_woocommerce' : 'manage_options', 'running' => self::store_hub_active(), 'requires' => ['woocommerce']],
         ];
     }
@@ -516,12 +516,12 @@ final class WPSiteChecker_Family {
      * Family 3.6.4: the label of a hub's merged top-level menu, its Site health page title, page header and breadcrumb:
      * "Clearyvo Hub" for the site hub (owner 2026-11-08: users who never installed Site Toolkit did not recognise a
      * "Site Toolkit" menu and thought their plugins were gone). The WordPress.org product keeps its name, Clearyvo Site
-     * Toolkit (host()['name']). The store hub keeps "Store Toolkit". Slugs and addresses are unchanged.
+     * Toolkit (host()['name']). The store hub is labelled "Clearyvo Store" (owner 2026-11-08); the product stays Clearyvo Store Toolkit. Slugs and addresses are unchanged.
      *
      * @param string $key Hub key.
      */
     static function hub_label($key = 'site') {
-        return $key === 'woo' ? __('Store Toolkit', 'clearyvo-media-cleanup') : __('Clearyvo Hub', 'clearyvo-media-cleanup');
+        return $key === 'woo' ? __('Clearyvo Store', 'clearyvo-media-cleanup') : __('Clearyvo Hub', 'clearyvo-media-cleanup');
     }
 
     /** One hub (unknown keys: the site hub). */
@@ -1011,7 +1011,7 @@ final class WPSiteChecker_Family {
             // Family 3.6: the paid add-on of the store checkers (sold outside WordPress.org; was "Clearyvo Woo Pro", clearyvo-woo-pro).
             'storepro'        => ['group' => '', 'hub' => 'woo', 'order' => 1, 'color' => '#EFA63E', 'name' => 'Clearyvo Store Pro', 'plugin' => 'Clearyvo Store Pro', 'page' => 'clearyvo-store-pro', 'folder' => 'clearyvo-store-pro', 'alt' => ['clearyvo-woo-pro'], 'logo' => 'storepro', 'pro' => true, 'addon' => true,
                 'requires' => ['woocommerce'],
-                'desc' => 'The Pro features of the store checkers for WooCommerce: one-click WooCommerce speed fixes with a Fix all, and Load Manager included, with store rules. Its own licence; not part of Clearyvo Pro.'],
+                'desc' => 'The Pro features of the store checkers for WooCommerce: checkout monitor, order alerts, product safety (GPSR), merchant listing data, feed fixes, checkout accessibility, WooCommerce database cleanup and an EU VAT (OSS) check, plus one-click speed fixes and Load Manager with store rules. Its own licence; not part of Clearyvo Pro.'],
             'sitechecker-pro' => ['group' => '', 'order' => 1, 'color' => '#EFA63E', 'name' => 'Clearyvo Pro', 'plugin' => 'Clearyvo Pro', 'page' => self::SLUG, 'folder' => 'clearyvo-pro', 'alt' => ['sitechecker-pro', 'wp-sitechecker-pro'], 'pro' => true, 'addon' => true,
                 'desc' => 'Every site checker in one plugin, plus email alerts and a weekly site health summary, with Media Cleanup Pro and Clearyvo SEO Pro included, one licence, updates and support. The WooCommerce checkers are free in Store Toolkit.'],
             // Retired: kept so that older plugins that still register these ids are recognised.
@@ -1329,8 +1329,11 @@ final class WPSiteChecker_Family {
         // admin: WooCommerce has no network screens.
         if (self::show('woo') && !is_network_admin()) {
             $h = self::hub('woo');
-            add_menu_page(__('Store Toolkit', 'clearyvo-media-cleanup'), __('Store Toolkit', 'clearyvo-media-cleanup'), $h['cap'], $h['slug'], [__CLASS__, 'render_store'], self::icon('storetoolkit'), $h['position']);
-            add_submenu_page($h['slug'], __('Store Toolkit', 'clearyvo-media-cleanup'), __('Store health', 'clearyvo-media-cleanup'), $h['cap'], $h['slug'], [__CLASS__, 'render_store']);
+            // Family 3.6.6: labelled "Clearyvo Store" (hub_label('woo'), owner 2026-11-08; 3.6.5 renamed the hub but not this
+            // menu entry, which still read "Store Toolkit"). Same slug as before.
+            $label = self::hub_label('woo');
+            add_menu_page($label, $label, $h['cap'], $h['slug'], [__CLASS__, 'render_store'], self::icon('storetoolkit'), $h['position']);
+            add_submenu_page($h['slug'], $label, __('Store health', 'clearyvo-media-cleanup'), $h['cap'], $h['slug'], [__CLASS__, 'render_store']);
         }
     }
 
@@ -1601,20 +1604,42 @@ final class WPSiteChecker_Family {
 
     /**
      * Family 3.6: the Pro box of Store health (fixed place, as on Site health): Clearyvo Store Pro, the paid add-on of the
-     * store checkers. Store Pro running: green confirmation. Else its catalog bullets (Store Speed Test's Pro list) and the
-     * shop link, with "Hide for 30 days". Clearyvo Pro does not include it (own product, own licence).
+     * store checkers. Store Pro running: green confirmation. Else what it adds (store_pro_points(), family 3.6.6; before: Store
+     * Speed Test's catalog Pro list) and the shop link, with "Hide for 30 days". Clearyvo Pro does not include it (own product,
+     * own licence).
      */
     static function store_pro_box() {
-        $c = self::catalog()['storespeed'] ?? [];
         $li = '';
-        foreach ((array) ($c['pro'] ?? []) as $f) if (is_scalar($f)) $li .= '<li>' . esc_html((string) $f) . '</li>';
+        foreach (self::store_pro_points() as $f) $li .= '<li>' . esc_html($f) . '</li>';
         if (self::store_pro_active()) {
-            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Store Pro is active: its features are on', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul></div>';
+            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Store Pro is active', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul></div>';
         }
         if (self::pro_hidden('storehub')) return '';   // "Hide for 30 days" (per user)
         $hide = self::pro_hide_html('storehub', __('the Pro box of Store health', 'clearyvo-media-cleanup'));
         return '<div class="wpsc-probox' . ($hide !== '' ? ' has-hide' : '') . '" data-cvf-pro="storehub"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('What Clearyvo Store Pro adds', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul>'
             . '<p style="margin:0">' . esc_html__('Every store checker works without it. Clearyvo Store Pro is a separate add-on with its own license; Clearyvo Pro does not include it.', 'clearyvo-media-cleanup') . ' <a href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html__('See the Pro plans', 'clearyvo-media-cleanup') . '<span class="screen-reader-text"> ' . esc_html__('(opens in a new tab)', 'clearyvo-media-cleanup') . '</span></a></p>' . $hide . '</div>';
+    }
+
+    /**
+     * Family 3.6.6: what Clearyvo Store Pro adds (Store health's Pro box, Store Pro's overview): the Store Pro 2.0 features,
+     * then one line for the 1.x speed fixes and store rules (their full list stays Store Speed Test's catalog 'pro' bullets).
+     * Filter wpsitechecker_store_pro_points. Plain strings.
+     */
+    static function store_pro_points() {
+        $points = (array) apply_filters('wpsitechecker_store_pro_points', [
+            __('Checkout monitor: a test purchase every day and after every update, without creating an order, with an email when the checkout breaks', 'clearyvo-media-cleanup'),
+            __('Order alerts: an email when orders stop for longer than usual or failed payments pile up', 'clearyvo-media-cleanup'),
+            __('Product safety (GPSR): manufacturer, EU responsible person and safety documents on every product, with profiles and bulk fill', 'clearyvo-media-cleanup'),
+            __('Merchant listing structured data: shipping costs per zone, delivery times and the return policy in the product data', 'clearyvo-media-cleanup'),
+            __('Feed fixes for Feed Checker findings: missing brands, GTINs and promotional titles, with preview and undo', 'clearyvo-media-cleanup'),
+            __('Checkout accessibility check of the product, cart and checkout pages (European Accessibility Act)', 'clearyvo-media-cleanup'),
+            __('WooCommerce database cleanup: expired sessions, old background tasks and their logs, leftovers of deleted orders', 'clearyvo-media-cleanup'),
+            __('EU VAT (OSS) check of your cross-border EU sales against the EUR 10,000 threshold (information, not tax advice)', 'clearyvo-media-cleanup'),
+            __('One-click WooCommerce speed fixes with "Fix all safe items", and Load Manager included, with store rules', 'clearyvo-media-cleanup'),
+        ]);
+        $out = [];
+        foreach ($points as $f) if (is_scalar($f) && (string) $f !== '') $out[] = (string) $f;
+        return $out;
     }
 
     /** Family 3.6: Clearyvo Store Pro runs (it declares itself as the paid product clearyvo-store-pro). */
@@ -1633,7 +1658,7 @@ final class WPSiteChecker_Family {
             ? __('The WooCommerce checkers have their own menu and Store health score.', 'clearyvo-media-cleanup')
             : __('The checkers of the whole site have their own menu and Site health score.', 'clearyvo-media-cleanup');
         $name = $other === 'woo' ? __('Clearyvo Store Toolkit', 'clearyvo-media-cleanup') : __('Clearyvo Site Toolkit', 'clearyvo-media-cleanup');
-        $open = $other === 'woo' ? __('Open Store Toolkit', 'clearyvo-media-cleanup') : __('Open Clearyvo Hub', 'clearyvo-media-cleanup');   // 3.6.4: the menu's label
+        $open = $other === 'woo' ? __('Open Clearyvo Store', 'clearyvo-media-cleanup') : __('Open Clearyvo Hub', 'clearyvo-media-cleanup');   // 3.6.4: the menu's label
         return '<div class="cvf-hub-link">' . self::logo($h['id'], 28) . '<p><strong>' . esc_html($name) . '</strong> <span>' . esc_html($text) . '</span></p>'
             . '<a class="button button-small" href="' . esc_url(self::admin_url('admin.php?page=' . $h['slug'])) . '">' . esc_html($open) . '</a></div>';
     }
@@ -1651,9 +1676,11 @@ final class WPSiteChecker_Family {
     static function render_hub($hub = 'site') {
         $woo = $hub === 'woo';
         if ($woo) {
-            $ver = defined('WPSITECHECKER_STORE_HUB_VERSION') ? (string) WPSITECHECKER_STORE_HUB_VERSION : '';
+            // Family 3.6.6: the title is the menu's label, "Clearyvo Store"; with the Store Toolkit plugin the version line
+            // names the product ("Store Toolkit 1.0.2"), as Site health does for Site Toolkit.
+            $ver = defined('WPSITECHECKER_STORE_HUB_VERSION') ? 'Store Toolkit ' . (string) WPSITECHECKER_STORE_HUB_VERSION : '';
             WPSiteChecker_UI::page_open('storetoolkit', [
-                'title'        => __('Store Toolkit', 'clearyvo-media-cleanup'),
+                'title'        => self::hub_label('woo'),
                 'version'      => $ver,
                 'show_version' => $ver !== '',
                 'edition'      => 'Free',

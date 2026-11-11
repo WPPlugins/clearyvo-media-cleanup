@@ -4,7 +4,7 @@ Tags: unused images, delete unused images, duplicate images, media cleaner, unus
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.24.3
+Stable tag: 1.24.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -151,6 +151,10 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 
 == Changelog ==
 
+= 1.24.4 =
+* The shared Clearyvo menu for WooCommerce stores is called "Clearyvo Store", and its Load Manager tab under Store speed opens correctly again.
+* Shared Clearyvo framework 3.6.6 (included in the other Clearyvo plugins' review fixes of this release).
+
 = 1.24.3 =
 * Admin menu: when two or more Clearyvo plugins are active, their shared menu is now called "Clearyvo Hub" (it was "Site Toolkit", which people who never installed Site Toolkit did not recognise) and has a new icon. The first time the menus merge on a site, administrators see a one-time notice naming the plugins that moved. Menu groups, pages and addresses are unchanged, so bookmarks keep working.
 * Shared Clearyvo framework 3.6.4.
@@ -241,6 +245,9 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 * First release under the Clearyvo name (folder and text domain: clearyvo-media-cleanup). Settings and results of the earlier versions are kept; activating this plugin switches the earlier copy off.
 
 == Upgrade Notice ==
+
+= 1.24.4 =
+Shared Clearyvo framework 3.6.6: store menu named Clearyvo Store, Load Manager tab fix.
 
 = 1.24.3 =
 With other Clearyvo plugins, the shared admin menu is now called Clearyvo Hub (it was Site Toolkit). Pages and bookmarks keep working.
