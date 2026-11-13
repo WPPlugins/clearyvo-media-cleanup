@@ -19,8 +19,8 @@
  * may install plugins opens that hub's screens (in the background, cached for 12 hours), and when Install is clicked.
  * A checker that is not on WordPress.org yet is shown as "Coming soon to WordPress.org": not an error.
  *
- * Filter wpsitechecker_install_package ($package, $folder, $id): return a local zip path or URL to install from it
- * (tests, a private mirror), false for "not available", null (default) for WordPress.org.
+ * Filter wpsitechecker_install_package ($package, $folder, $id): false for "not available", or a package URL on
+ * downloads.wordpress.org; anything else is ignored and the package comes from the WordPress.org Plugins API.
  *
  * @package Clearyvo\Family
  */
@@ -302,7 +302,11 @@ final class WPSiteChecker_Family_Hub {
 		if ( false === $p ) {
 			return false;
 		}
-		return is_string( $p ) && '' !== $p ? $p : null;
+		// Only WordPress.org packages are ever installed (family 3.6.1).
+		if ( is_string( $p ) && 0 === strpos( $p, 'https://downloads.wordpress.org/plugin/' ) ) {
+			return $p;
+		}
+		return null;
 	}
 
 	/**
@@ -460,6 +464,10 @@ final class WPSiteChecker_Family_Hub {
 	 */
 	public static function ajax_install() {
 		check_ajax_referer( self::NONCE );
+		// Capability before any request data is read; the exact one (install or activate, site or network) follows below.
+		if ( ! current_user_can( 'activate_plugins' ) && ! current_user_can( 'install_plugins' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Sorry, you are not allowed to activate plugins on this site.', 'clearyvo-media-cleanup' ) ), 403 );
+		}
 		$folder  = isset( $_POST['folder'] ) ? sanitize_key( wp_unslash( $_POST['folder'] ) ) : '';
 		$network = ! empty( $_POST['network'] ) && is_multisite();
 		$id      = self::id_of_folder( $folder );

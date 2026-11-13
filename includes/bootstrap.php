@@ -16,7 +16,7 @@ if (!function_exists('wpmc_boot')) {
     function wpmc_boot($base_file, $in_core = false) {
         list( $base_file, $in_core ) = wpsitechecker_boot_base( dirname( __DIR__ ), $base_file, $in_core );   // always this copy's own files
         if (defined('WPMC_VERSION')) return;
-        define('WPMC_VERSION', '1.24.4');
+        define('WPMC_VERSION', '1.24.5');
         define('WPMC_FILE', $base_file);
         define('WPMC_IN_CORE', (bool) $in_core);
         foreach (['db', 'edition', 'images', 'scan', 'rules', 'quarantine', 'unused', 'bulk', 'optimize', 'compress', 'admin', 'admin-opt', 'admin-plus', 'admin-pro', 'abilities'] as $wpmc_part) {

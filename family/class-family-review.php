@@ -210,6 +210,7 @@ final class WPSiteChecker_Family_Review {
             wp_die(esc_html($msg), 403);
         };
         if (!check_ajax_referer(self::ACTION, '_wpnonce', false)) $deny(__('Your session has expired. Please reload the page and try again.', 'clearyvo-media-cleanup'));
+        if (!current_user_can(self::CAP)) $deny(__('Not allowed.', 'clearyvo-media-cleanup'));   // before any request data is read
         $id = isset($_POST['id']) ? sanitize_key(wp_unslash($_POST['id'])) : '';
         $do = isset($_POST['do']) ? sanitize_key(wp_unslash($_POST['do'])) : '';
         $slugs = self::slugs();

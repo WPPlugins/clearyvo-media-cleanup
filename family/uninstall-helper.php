@@ -113,6 +113,7 @@ if (!function_exists('wpsitechecker_uninstall_family_options')) {
         }
         wpsitechecker_uninstall_each_site(function () { delete_option('wpsitechecker_csv_separator'); });
         if (function_exists('wpsitechecker_uninstall_review_data')) wpsitechecker_uninstall_review_data();   // family 3.4.4
+        if (function_exists('wpsitechecker_uninstall_ui_data')) wpsitechecker_uninstall_ui_data();           // family 3.6.1
         if (function_exists('wpsitechecker_uninstall_merged_data')) wpsitechecker_uninstall_merged_data();   // family 3.6.4
         return true;
     }
@@ -141,6 +142,18 @@ if (!function_exists('wpsitechecker_uninstall_merged_data')) {
     function wpsitechecker_uninstall_merged_data() {
         wpsitechecker_uninstall_each_site(function () { delete_option('wpsitechecker_hub_merged'); });
         delete_metadata('user', 0, 'wpsitechecker_hub_merged', '', true);
+    }
+}
+
+if (!function_exists('wpsitechecker_uninstall_ui_data')) {
+
+    /**
+     * Family 3.6.1: what the family's screens keep – the user meta of "Hide for 30 days" (every user) and the cached
+     * WordPress.org answer of the hubs (site transient). Called once no other Clearyvo plugin is installed.
+     */
+    function wpsitechecker_uninstall_ui_data() {
+        delete_metadata('user', 0, 'wpsitechecker_pro_hidden', '', true);
+        delete_site_transient('cvsc_hub_wporg');
     }
 }
 

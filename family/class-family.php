@@ -34,7 +34,7 @@ if (!defined('ABSPATH')) exit;
  */
 final class WPSiteChecker_Family {
     const SLUG = 'wpsitechecker';
-    const VERSION = '3.6.6';
+    const VERSION = '3.7.1';
     const SITE = 'https://wp-sitechecker.com/';
     const LEGACY_SLUG = 'wp-sitechecker';   // menu slug of Site Toolkit 0.1–0.6 and of the first separate checkers
 
@@ -731,23 +731,34 @@ final class WPSiteChecker_Family {
         return '';
     }
 
-    /** Clearyvo Pro is running (it unlocks every Pro feature of every checker). */
+    /** Clearyvo Pro (a separate plugin) is running: it adds its own features to the checkers. */
     static function pro_active() { return defined('SCPRO_VERSION') || isset(self::products()['clearyvo-pro']) || isset(self::products()['sitechecker-pro']) || isset(self::products()['wp-sitechecker-pro']); }
 
     /** The Pro features of this checker are on (Clearyvo Pro, or the Pro package of this checker). */
     static function pro_for($id) { return (bool) apply_filters('wpsitechecker_pro_for', self::pro_active(), $id); }
 
-    /** Every Pro feature is on (Clearyvo Pro, not only a package of one checker). */
+    /** Clearyvo Pro itself is running (not only the Pro add-on of one checker). */
     static function pro_full() { return (bool) apply_filters('wpsitechecker_pro_full', self::pro_active()); }
 
     /**
      * Checkers whose Pro add-on Clearyvo Pro includes (family 3.6.3, owner decision 2026-11-07: Clearyvo Pro 2.1.0+
      * includes Media Cleanup Pro and Clearyvo SEO Pro; Clearyvo Store Pro is not included).
      */
-    static function pro_included($id) { return in_array((string) $id, ['mediachecker', 'seochecker'], true); }
+    static function pro_included($id) { return in_array((string) $id, ['mediachecker', 'seochecker', 'backupchecker', 'loadmanager', 'linkchecker', 'indexing'], true); }
 
-    /** The Pro package of a checker that is also sold on its own (id => name). */
-    static function pro_solo($id) { $m = ['mediachecker' => 'Media Cleanup Pro', 'seochecker' => 'Clearyvo SEO Pro', 'storespeed' => 'Clearyvo Store Pro']; return $m[$id] ?? ''; }
+    /**
+     * The Pro package of a checker that is also sold on its own (id => name). Family 3.7.0 (owner decision 2026-11-10):
+     * Clearyvo Site Backup Pro, Clearyvo Load Manager Pro and Clearyvo Broken Links Pro; Indexing Checker's Pro features
+     * come with Clearyvo SEO Pro. All of them are included in Clearyvo Pro 2.2.0+ (pro_included()).
+     */
+    static function pro_solo($id) {
+        $m = ['mediachecker' => 'Media Cleanup Pro', 'seochecker' => 'Clearyvo SEO Pro', 'storespeed' => 'Clearyvo Store Pro',
+            'backupchecker' => 'Clearyvo Site Backup Pro', 'loadmanager' => 'Clearyvo Load Manager Pro', 'linkchecker' => 'Clearyvo Broken Links Pro', 'indexing' => 'Clearyvo SEO Pro'];
+        return $m[$id] ?? '';
+    }
+
+    /** Family 3.7.0: the first Clearyvo Pro version that includes the checker's Pro add-on ('' none). */
+    static function pro_included_since($id) { return in_array((string) $id, ['mediachecker', 'seochecker'], true) ? '2.1' : (self::pro_included($id) ? '2.2' : ''); }
 
     /**
      * The Pro product to name for a checker's Pro features: its own Pro add-on where one exists (Media Cleanup Pro,
@@ -788,7 +799,7 @@ final class WPSiteChecker_Family {
     }
 
     /**
-     * The "Hide for 30 days" control of an upsell box: a one-button form (admin-post without JavaScript; ui.js sends it
+     * The "Hide for 30 days" control of a Pro info box: a one-button form (admin-post without JavaScript; ui.js sends it
      * by AJAX and replaces the box with a short status line). Escaped HTML.
      */
     static function pro_hide_html($id, $what = '') {
@@ -804,11 +815,16 @@ final class WPSiteChecker_Family {
     /** AJAX / admin-post: hide the Pro box and Pro banner of one checker for the current user, for 30 days. */
     static function pro_hide() {
         $ajax = wp_doing_ajax();
-        $id = isset($_POST['id']) ? sanitize_key(wp_unslash($_POST['id'])) : '';   // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified below, before anything is stored.
+        // Nonce and capability first, before any request data is read.
         if (!check_ajax_referer('wpsitechecker_pro_hide', '_wpnonce', false)) {
             if ($ajax) wp_send_json_error(['message' => __('Your session has expired. Please reload the page and try again.', 'clearyvo-media-cleanup')], 403);
             wp_die(esc_html__('Your session has expired. Please reload the page and try again.', 'clearyvo-media-cleanup'), 403);
         }
+        if (!current_user_can('read')) {
+            if ($ajax) wp_send_json_error(['message' => __('Not allowed.', 'clearyvo-media-cleanup')], 403);
+            wp_die(esc_html__('Not allowed.', 'clearyvo-media-cleanup'), 403);
+        }
+        $id = isset($_POST['id']) ? sanitize_key(wp_unslash($_POST['id'])) : '';
         if (!self::pro_hide_ok($id) || !current_user_can(self::pro_hide_cap($id))) {
             if ($ajax) wp_send_json_error(['message' => __('Not allowed.', 'clearyvo-media-cleanup')], 403);
             wp_die(esc_html__('Not allowed.', 'clearyvo-media-cleanup'), 403);
@@ -942,14 +958,15 @@ final class WPSiteChecker_Family {
                 'desc' => 'Certificate expiry and trust, HTTPS redirects and mixed content, with fixes for http:// links and insecure resources, plus a renewal list for domains, hosting and licences.',
                 'pro'  => ['Email alerts before the certificate expires (30, 14, 7 and 1 days ahead by default), also for your other hosts', 'Email reminders before domain, hosting and licence renewals']],
             'backupchecker'  => ['group' => 'security', 'order' => 33, 'color' => '#E8506F', 'name' => 'Site Backup', 'plugin' => 'Clearyvo Site Backup', 'page' => 'wp-backupchecker', 'folder' => 'clearyvo-site-backup', 'alt' => ['backupchecker', 'wp-backupchecker', 'wp-backupchecker-free'], 'module' => 'backup',
-                'desc' => 'Backups in small, resumable steps, with a size report and a standalone restorer.'],
+                'desc' => 'Backups in small, resumable steps, with a size report and a standalone restorer.',
+                'pro'  => ['Remote copies of every finished backup to S3-compatible storage (Amazon S3, Backblaze B2, Wasabi, Cloudflare R2, DigitalOcean Spaces), uploaded in small resumable steps', 'Keep the newest remote copies (default 7) and delete older ones', 'Restore from a remote copy: download it back into the backup list with one click']],
             // SEO and content
             'seochecker'     => ['group' => 'seo', 'order' => 2, 'color' => '#8D5CF0', 'name' => 'Clearyvo SEO', 'menu' => 'SEO', 'plugin' => 'Clearyvo SEO', 'page' => 'wp-seochecker', 'folder' => 'clearyvo-seo', 'alt' => ['clearyvo-image-alt-seo', 'image-alt-seo-checker', 'wp-image-alt-seo-checker', 'wp-seochecker-free'], 'module' => 'seo',
                 'desc' => 'Complete SEO without keyword stuffing: real image ALT texts from page context, titles and descriptions, schema, sitemap, redirects, a full site audit and import from Yoast and Rank Math.',
                 'pro'  => ['AI image descriptions with your own Claude or OpenAI key, in the background and on upload', 'Internal link ideas for pages nobody links to', 'Structured data: LocalBusiness and Service', 'Search Console import: keyword conflicts and ideas', 'Image loading fixes: lazy-loaded hero image, missing width and height', 'Scheduled audits by email and a white-label report']],
             'linkchecker'    => ['group' => 'seo', 'order' => 3, 'color' => '#8D5CF0', 'name' => 'Broken Links', 'plugin' => 'Clearyvo Broken Link Checker', 'page' => 'wp-linkchecker', 'folder' => 'clearyvo-broken-links', 'alt' => ['linkchecker', 'wp-linkchecker', 'wp-linkchecker-free'], 'module' => 'links',
                 'desc' => 'Broken links, redirects and missing images on every page, menus and footers included, fixed where they are written.',
-                'pro'  => ['Weekly email of new broken links']],
+                'pro'  => ['Weekly email of new broken links', 'For a dead link to another site: the latest archived copy (Internet Archive Wayback Machine) and one-click "Replace with the archived copy"']],
             'indexing'       => ['group' => 'seo', 'order' => 4, 'color' => '#8D5CF0', 'name' => 'Indexing Checker', 'page' => 'sitechecker-indexing', 'plugin' => 'Clearyvo Indexing Checker', 'folder' => 'clearyvo-indexing-checker', 'module' => 'indexing',
                 'desc' => 'Sitemap against the real pages, robots.txt, stray noindex and "Discourage search engines", with one-click fixes you can undo, and IndexNow for Bing, Yandex and others.',
                 'pro'  => ['Google index status of every sitemap page from the Search Console URL Inspection API: indexed, crawled or discovered but not indexed, noindex, canonical issues and the last crawl', 'Email alert when pages drop out of Google\'s index']],
@@ -1139,7 +1156,7 @@ final class WPSiteChecker_Family {
         // Family 3.4: with the Site Toolkit hub, "Install" opens its Modules screen at the checker's row (one click there
         // installs it from WordPress.org); nothing is ever installed from a link.
         $hub = self::hub(self::hub_of($id));   // family 3.5: the installer of the checker's own hub
-        foreach (self::hubs_of($id) as $hk) if (self::hub_running($hk)) { $hub = self::hub($hk); break; }   // 3.6.1: of any hub that lists it
+        foreach (self::hubs_of($id) as $hk) { if (self::hub_running($hk)) { $hub = self::hub($hk); break; } }   // 3.6.1: of any hub that lists it
         if ($st === 'missing' && $hub['running'] && empty($c['core']) && !empty($c['folder']) && current_user_can('install_plugins')) return '<a class="' . $cls . '" href="' . esc_url(self::admin_url('admin.php?page=' . $hub['modules'] . '#checker-' . $id)) . '">' . esc_html__('Install', 'clearyvo-media-cleanup') . '</a>';
         if ($st === 'missing' && current_user_can('install_plugins') && ($u = self::get_url($id))) return '<a class="' . $cls . '" href="' . esc_url($u) . '" target="_blank" rel="noopener">' . esc_html__('Get it', 'clearyvo-media-cleanup') . '</a>';
         return '';
@@ -1201,7 +1218,7 @@ final class WPSiteChecker_Family {
             $solo = self::pro_solo($id);
             if ($solo !== '' && self::pro_included($id)) {
                 /* translators: %s: name of a Pro add-on */
-                return '<div class="wpsc-probox later"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html(sprintf(__('Not in your Clearyvo Pro version yet: %s', 'clearyvo-media-cleanup'), $solo)) . '</h3><ul>' . $li . '</ul><p style="margin:0">' . esc_html(sprintf(/* translators: %s: name of a Pro add-on */ __('Clearyvo Pro 2.1 and later include %s: update Clearyvo Pro (and this checker) to turn these features on with your Clearyvo Pro license.', 'clearyvo-media-cleanup'), $solo)) . ' <a href="' . esc_url(self_admin_url('plugins.php')) . '">' . esc_html__('Plugins', 'clearyvo-media-cleanup') . '</a></p></div>';
+                return '<div class="wpsc-probox later"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html(sprintf(__('Not in your Clearyvo Pro version yet: %s', 'clearyvo-media-cleanup'), $solo)) . '</h3><ul>' . $li . '</ul><p style="margin:0">' . esc_html(sprintf(/* translators: 1: name of a Pro add-on, 2: version of Clearyvo Pro */ __('Clearyvo Pro %2$s and later include %1$s: update Clearyvo Pro (and this checker) to turn these features on with your Clearyvo Pro license.', 'clearyvo-media-cleanup'), $solo, self::pro_included_since($id))) . ' <a href="' . esc_url(self_admin_url('plugins.php')) . '">' . esc_html__('Plugins', 'clearyvo-media-cleanup') . '</a></p></div>';
             }
             if ($solo !== '') {
                 /* translators: %s: name of a Pro add-on */
@@ -1210,12 +1227,12 @@ final class WPSiteChecker_Family {
             return '<div class="wpsc-probox later"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Not in your Clearyvo Pro version yet', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul><p style="margin:0">' . esc_html__('These features are planned for a later Clearyvo Pro version.', 'clearyvo-media-cleanup') . '</p></div>';
         }
         if (self::pro_for($id)) {
-            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Pro is active: these features are on', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul></div>';
+            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Pro is active: it adds these features', 'clearyvo-media-cleanup') . '</h3><ul>' . $li . '</ul></div>';
         }
         if (self::pro_hidden($id)) return '';   // "Hide for 30 days" (per user)
         $offer = self::pro_offer($id);
         /* translators: %s: name of a Pro package */
-        if ($offer === 'Clearyvo Pro') $who = __('Clearyvo Pro unlocks these features.', 'clearyvo-media-cleanup');
+        if ($offer === 'Clearyvo Pro') $who = __('These features come with Clearyvo Pro, a separate plugin.', 'clearyvo-media-cleanup');
         /* translators: %1$s: name of a Pro add-on */
         elseif (self::pro_included($id)) $who = sprintf(__('These features come with %1$s or with Clearyvo Pro, which includes %1$s.', 'clearyvo-media-cleanup'), $offer);
         /* translators: %s: name of a Pro package */
@@ -1239,7 +1256,7 @@ final class WPSiteChecker_Family {
      */
     static function pro_banner($id, $title, $text, array $points = [], $art = '') {
         if (self::pro_for($id)) return;
-        // Family 3.4: Clearyvo Pro is active but does not contain this checker's Pro features yet: no upsell (as pro_box()).
+        // Family 3.4: Clearyvo Pro is active but does not contain this checker's Pro features yet: no Pro box (as pro_box()).
         if (self::pro_full()) return;
         if (self::pro_hidden($id)) return;   // "Hide for 30 days" (per user, shared with the Pro box)
         $main  = self::pro_offer($id);
@@ -1565,7 +1582,7 @@ final class WPSiteChecker_Family {
 
     /** The family's own edition line. */
     private static function edition_line_default() {
-        if (self::pro_full()) return '<span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active: every Pro feature is on.', 'clearyvo-media-cleanup');
+        if (self::pro_full()) return '<span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active.', 'clearyvo-media-cleanup');
         if (self::pro_active()) {
             $names = implode(' + ', (array) apply_filters('wpsitechecker_pro_names', []));
             /* translators: %s: names of the active Pro packages */
@@ -1580,12 +1597,12 @@ final class WPSiteChecker_Family {
      */
     static function hub_pro_box() {
         // The product's own edition line (filter wpsitechecker_edition_line, e.g. Clearyvo Pro 2.0: what exactly is on) wins
-        // over the family's generic "every Pro feature is on".
+        // over the family's generic line.
         $own = apply_filters('wpsitechecker_edition_line', null);
         $own = is_string($own) ? trim((string) preg_replace('#^\s*<span class="wpsc-pro-tag">Pro</span>\s*#', '', wp_kses($own, self::allowed_html()))) : null;
         if (self::pro_full()) {
             if ($own !== null && $own !== '') return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active', 'clearyvo-media-cleanup') . '</h3><p style="margin:0">' . $own . '</p></div>';
-            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active: every Pro feature is on', 'clearyvo-media-cleanup') . '</h3></div>';
+            return '<div class="wpsc-probox on"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html__('Clearyvo Pro is active', 'clearyvo-media-cleanup') . '</h3></div>';
         }
         if (self::pro_hidden('hub')) return '';   // "Hide for 30 days" (per user)
         $li = '';
@@ -1647,7 +1664,7 @@ final class WPSiteChecker_Family {
 
     /**
      * Family 3.5: a small card that points to the other hub, when both hub plugins run (Site Toolkit and Store Toolkit).
-     * No upsell: both are free, and the card only appears when the other one is already installed and active.
+     * No Pro box: both are free, and the card only appears when the other one is already installed and active.
      */
     static function hub_crosslink($hub) {
         if (!self::hub_active() || !self::store_hub_active()) return '';
@@ -1738,7 +1755,7 @@ final class WPSiteChecker_Family {
             echo self::fill_panel($d); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts in health_parts() and fix_list_html(); SVG markup that wp_kses() would remove.
         }
         if ($woo) do_action('wpsitechecker_store_after'); else do_action('wpsitechecker_dashboard_after');
-        if (!$woo && self::products() && class_exists('WPSiteChecker_Family_License')) { echo '<div class="wpsitechecker">'; WPSiteChecker_Family_License::box(); echo '</div>'; }
+        if (!$woo) do_action('wpsitechecker_dashboard_license');   // family 3.6.1: a paid add-on shows its own licence form here
         if (!$woo && self::hub_active()) self::out(self::hub_pro_box());   // UI-SPEC §11: the one Pro box, after the results, above How it works
         if ($woo && (self::store_hub_active() || self::store_pro_active())) self::out(self::store_pro_box());   // family 3.6: Clearyvo Store Pro
         self::out(self::hub_crosslink($hub));   // family 3.5: both hubs installed

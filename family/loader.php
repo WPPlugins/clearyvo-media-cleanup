@@ -6,13 +6,14 @@
  */
 if (!defined('ABSPATH')) exit;
 
-$GLOBALS['wpsitechecker_family'][__DIR__] = '3.6.6';
+$GLOBALS['wpsitechecker_family'][__DIR__] = '3.7.1';
 
-// The interface is English only for now: ignore any translation file of the family's plugins, wherever it comes from
-// (a language pack in wp-content/languages, an older copy of the plugin). Return false from this filter to allow translations.
+// The interface is English only for now: ignore any translation file of the family's own plugins (clearyvo-* text domains
+// only), wherever it comes from (a language pack in wp-content/languages, an older copy of the plugin). Return false from
+// this filter to allow translations.
 if (!function_exists('wpsitechecker_english_only')) {
     function wpsitechecker_english_only($override, $domain) {
-        static $own = ['clearyvo-site-toolkit', 'clearyvo-seo', 'clearyvo-seo-pro', 'clearyvo-media-cleanup', 'clearyvo-image-alt-seo', 'clearyvo-broken-links', 'clearyvo-pdf-cleanup', 'clearyvo-disk-space', 'clearyvo-site-backup', 'clearyvo-database-cleanup', 'clearyvo-privacy-audit', 'clearyvo-speed-audit', 'clearyvo-plugin-health', 'clearyvo-vulnerability-checker', 'clearyvo-cron-checker', 'clearyvo-admin-speed', 'clearyvo-ssl-checker', 'clearyvo-permalink-checker', 'clearyvo-pro', 'clearyvo-media-cleanup-pro', 'clearyvo-image-alt-seo-pro', 'sitechecker', 'sitechecker-pro', 'mediachecker', 'pdfchecker', 'linkchecker', 'image-alt-seo-checker', 'spacechecker', 'backupchecker', 'database-junkchecker', 'privacychecker', 'speedchecker', 'pluginchecker', 'wp-sitechecker', 'wp-sitechecker-pro', 'wp-pdfchecker', 'wp-linkchecker', 'wp-backupchecker', 'wp-spacechecker', 'wp-image-alt-seo-checker', 'wp-woochecker', 'wpsitechecker', 'wp-mediachecker', 'wp-seochecker-free', 'wp-seochecker-pro', 'wp-pdfchecker-free', 'wp-linkchecker-free', 'wp-backupchecker-free', 'wp-spacechecker-free', 'wp-woochecker-free', 'wp-speedchecker', 'wp-pluginchecker', 'wp-database-junkchecker', 'wp-privacychecker', 'wp-imagesizechecker', 'clearyvo-accessibility-checker', 'clearyvo-carbon-checker', 'clearyvo-email-checker', 'clearyvo-omnibus-price-history', 'clearyvo-site-handbook', 'clearyvo-content-decay-checker', 'clearyvo-embed-checker', 'clearyvo-renewal-checker', 'clearyvo-site-toolkit-pro', 'clearyvo-video-checker', 'clearyvo-font-checker', 'clearyvo-security-checker', 'clearyvo-indexing-checker', 'clearyvo-schema-checker', 'clearyvo-content-checker', 'clearyvo-translation-checker', 'clearyvo-hosting-checker', 'clearyvo-error-log', 'clearyvo-store-toolkit', 'clearyvo-woo-toolkit', 'clearyvo-load-manager', 'clearyvo-product-checker', 'clearyvo-feed-checker', 'clearyvo-store-speed-test-for-woocommerce', 'clearyvo-store-pro', 'productchecker', 'feedchecker', 'clearyvo-woo-pro'];
+        static $own = ['clearyvo-site-toolkit', 'clearyvo-seo', 'clearyvo-seo-pro', 'clearyvo-media-cleanup', 'clearyvo-image-alt-seo', 'clearyvo-broken-links', 'clearyvo-pdf-cleanup', 'clearyvo-disk-space', 'clearyvo-site-backup', 'clearyvo-database-cleanup', 'clearyvo-privacy-audit', 'clearyvo-speed-audit', 'clearyvo-plugin-health', 'clearyvo-vulnerability-checker', 'clearyvo-cron-checker', 'clearyvo-admin-speed', 'clearyvo-ssl-checker', 'clearyvo-permalink-checker', 'clearyvo-pro', 'clearyvo-media-cleanup-pro', 'clearyvo-image-alt-seo-pro', 'clearyvo-accessibility-checker', 'clearyvo-carbon-checker', 'clearyvo-email-checker', 'clearyvo-omnibus-price-history', 'clearyvo-site-handbook', 'clearyvo-content-decay-checker', 'clearyvo-embed-checker', 'clearyvo-renewal-checker', 'clearyvo-site-toolkit-pro', 'clearyvo-video-checker', 'clearyvo-font-checker', 'clearyvo-security-checker', 'clearyvo-indexing-checker', 'clearyvo-schema-checker', 'clearyvo-content-checker', 'clearyvo-translation-checker', 'clearyvo-hosting-checker', 'clearyvo-error-log', 'clearyvo-store-toolkit', 'clearyvo-woo-toolkit', 'clearyvo-load-manager', 'clearyvo-product-checker', 'clearyvo-feed-checker', 'clearyvo-store-speed-test-for-woocommerce', 'clearyvo-store-pro', 'clearyvo-site-backup-pro', 'clearyvo-load-manager-pro', 'clearyvo-broken-links-pro', 'clearyvo-woo-pro'];
         return (in_array($domain, $own, true) && apply_filters('wpsitechecker_english_only', true)) ? true : $override;
     }
     add_filter('override_load_textdomain', 'wpsitechecker_english_only', 10, 2);
@@ -28,10 +29,8 @@ if (!function_exists('wpsitechecker_family_boot')) {
         define('WPSITECHECKER_FAMILY_VERSION', $best[1]);
         require_once $best[0] . '/class-family.php';
         WPSiteChecker_Family::init();
-        // License and updates come only with Clearyvo Pro (and older Pro add-ons): newest copy that has them.
-        $lic = null;
-        foreach ((array) $GLOBALS['wpsitechecker_family'] as $dir => $ver) if (is_file($dir . '/class-family-license.php') && (!$lic || version_compare($ver, $lic[1], '>'))) $lic = [$dir, $ver];
-        if ($lic) { require_once $lic[0] . '/class-family-license.php'; WPSiteChecker_Family_License::init(); }
+        // Family 3.6.1: nothing about licences here. A paid add-on starts its own licence code (action wpsitechecker_family_loaded).
+        do_action('wpsitechecker_family_loaded');
     }
 }
 if (!function_exists('wpsitechecker_boot_copy')) {

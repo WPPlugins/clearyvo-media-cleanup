@@ -3,14 +3,14 @@ if (!defined('ABSPATH')) exit;
 
 /**
  * Editions: Free and Pro come from ONE code base (the former Plus features are part of Pro). This class is the
- * only place that knows which feature belongs to which edition. Pro is unlocked by Clearyvo Pro, which adds the
- * Pro files and answers 'pro' on the 'wpmc_edition' filter.
+ * only place that knows which feature belongs to which edition. The Pro features are in a separate plugin (Media
+ * Cleanup Pro, or Clearyvo Pro), which adds its own files and answers 'pro' on the 'wpmc_edition' filter.
  *
  * - To move a feature to another edition, change its entry in MIN below. Nothing else.
  * - To add a feature, add it to MIN and to labels(), then guard the code with has() (screens) and need()
  *   (AJAX handlers: a hidden button must never be the only protection).
  * - Where the edition comes from: the build script (tools/build.py) writes it into the main plugin
- *   file as WPMC_EDITION. A licence check later plugs in at current() through the 'wpmc_edition'
+ *   file as WPMC_EDITION; a Pro plugin changes it at current() through the 'wpmc_edition'
  *   filter, so the rest of the plugin does not change.
  *
  * Safety is NOT an edition feature: the live check of every file before it is moved, the separate
@@ -107,7 +107,7 @@ final class WPMC_Edition {
     }
 
     /**
-     * The Pro package to name for a locked feature: Media Cleanup Pro (Clearyvo Pro 2.x does not contain the Media
+     * The Pro package to name for a Pro feature: Media Cleanup Pro (Clearyvo Pro 2.x does not contain the Media
      * Cleanup Pro parts); Clearyvo Pro inside a Site Toolkit 0.x bundle. The family decides (pro_offer(), family 3.4.1),
      * so the Pro box, the Pro banner and these notes always name the same product.
      */
@@ -118,7 +118,7 @@ final class WPMC_Edition {
     }
 
     /**
-     * The products to name where a locked feature is offered (1.24.1): "Media Cleanup Pro or Clearyvo Pro" (Clearyvo Pro
+     * The products to name where a Pro feature is described (1.24.1): "Media Cleanup Pro or Clearyvo Pro" (Clearyvo Pro
      * 2.1.0+ includes Media Cleanup Pro, owner decision 2026-11-07), or the single product pro_product() names.
      */
     static function pro_products() {
@@ -127,11 +127,11 @@ final class WPMC_Edition {
         return $p === 'Media Cleanup Pro' ? sprintf(__('%s or Clearyvo Pro', 'clearyvo-media-cleanup'), $p) : $p;
     }
 
-    /** Small "available in Media Cleanup Pro or Clearyvo Pro" note for a locked feature. Escaped HTML. */
-    static function lock_note($feature) {
+    /** Small "available in Media Cleanup Pro or Clearyvo Pro" note for a Pro feature. Escaped HTML. */
+    static function pro_note($feature) {
         $t = sprintf(/* translators: %s: name of a Pro package */ __('Available in %s', 'clearyvo-media-cleanup'), self::pro_products());
         $u = self::upgrade_url();
-        return '<span class="wpmc-lock">' . ($u !== '' ? '<a href="' . esc_url($u) . '" target="_blank" rel="noopener">' . esc_html($t) . '</a>' : esc_html($t)) . '</span>';
+        return '<span class="wpmc-pro-note">' . ($u !== '' ? '<a href="' . esc_url($u) . '" target="_blank" rel="noopener">' . esc_html($t) . '</a>' : esc_html($t)) . '</span>';
     }
 
     /** Test helper: forget the cached edition. */

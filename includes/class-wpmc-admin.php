@@ -451,7 +451,7 @@ final class WPMC_Admin {
         return self::bulk() && $cat !== 'attached' && in_array($cat, (array) WPMC_Bulk::PICK_CATS, true);
     }
 
-    /** Pro's optimisation screens are present and unlocked. */
+    /** Pro's optimisation screens are present and on (the Pro plugin is active). */
     private static function pro_ready() { return class_exists('WPMC_Admin_Pro', false) && (WPMC_Edition::has('compress') || WPMC_Edition::has('webp')); }
 
     /** [files, bytes] of the "Heavy and oversized images" list (each file once, whatever the number of reasons). */
@@ -1229,17 +1229,17 @@ final class WPMC_Admin {
 
     /** Optimisation (Clearyvo Pro). Without it: what the view would offer. */
     private static function view_optimize() {
-        if (!self::pro_ready()) { self::pro_only(__('Faster pages and smaller files', 'clearyvo-media-cleanup')); return; }
+        if (!self::pro_ready()) { self::pro_info(__('Faster pages and smaller files', 'clearyvo-media-cleanup')); return; }
         WPMC_Admin_Pro::view_optimize();
     }
 
     private static function view_reports() {
-        if (!self::pro_ready() || !WPMC_Edition::has('reports')) { self::pro_only(__('Optimisation reports', 'clearyvo-media-cleanup')); return; }
+        if (!self::pro_ready() || !WPMC_Edition::has('reports')) { self::pro_info(__('Optimisation reports', 'clearyvo-media-cleanup')); return; }
         WPMC_Admin_Pro::view_reports();
     }
 
     /** A view that only Clearyvo Pro fills: one empty state that says so. */
-    private static function pro_only($title) {
+    private static function pro_info($title) {
         $u = WPMC_Edition::upgrade_url();
         WPSiteChecker_UI::empty_state(['title' => $title,
             /* translators: %s: name of a Pro package */

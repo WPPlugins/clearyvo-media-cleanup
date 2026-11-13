@@ -1350,6 +1350,11 @@ final class WPSiteChecker_UI {
 	 */
 	public static function pro_box( $id ) {
 		WPSiteChecker_Family::out( WPSiteChecker_Family::pro_box( (string) $id ) );
+		/*
+		 * Family 3.7.0: the checker's Pro panel. A Pro part or add-on that runs for this checker prints its settings
+		 * and status here (Clearyvo Site Backup Pro: remote copies; the add-ons' key boxes). Nothing by default.
+		 */
+		do_action( 'wpsitechecker_pro_panel', (string) $id );
 	}
 
 	/**
