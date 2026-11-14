@@ -34,7 +34,7 @@ if (!defined('ABSPATH')) exit;
  */
 final class WPSiteChecker_Family {
     const SLUG = 'wpsitechecker';
-    const VERSION = '3.7.1';
+    const VERSION = '3.7.3';
     const SITE = 'https://wp-sitechecker.com/';
     const LEGACY_SLUG = 'wp-sitechecker';   // menu slug of Site Toolkit 0.1–0.6 and of the first separate checkers
 
@@ -152,7 +152,7 @@ final class WPSiteChecker_Family {
             'clearyvo-accessibility-checker', 'clearyvo-carbon-checker', 'clearyvo-email-checker', 'clearyvo-omnibus-price-history', 'clearyvo-site-handbook',
             'clearyvo-content-decay-checker', 'clearyvo-embed-checker', 'clearyvo-renewal-checker', 'clearyvo-core', 'clearyvo-module-textdomain',
             // Planned separate plugins of today's Site Toolkit-only checkers (owner decision 2026-11-02: every module gets one).
-            'clearyvo-video-checker', 'clearyvo-font-checker', 'clearyvo-security-checker', 'clearyvo-indexing-checker', 'clearyvo-schema-checker',
+            'clearyvo-video-checker', 'clearyvo-video-embed-checker', 'clearyvo-font-checker', 'clearyvo-security-checker', 'clearyvo-indexing-checker', 'clearyvo-schema-checker',
             'clearyvo-content-checker', 'clearyvo-translation-checker', 'clearyvo-hosting-checker', 'clearyvo-error-log',
             // Family 3.5: the second hub (WooCommerce checkers); clearyvo-woo-toolkit was its working name.
             'clearyvo-store-toolkit', 'clearyvo-woo-toolkit',
@@ -982,7 +982,7 @@ final class WPSiteChecker_Family {
             // Cleanup
             'junkchecker'    => ['group' => 'cleanup', 'order' => 50, 'color' => '#6C7E99', 'name' => 'Database Cleanup', 'plugin' => 'Clearyvo Database Cleanup', 'page' => 'wp-database-junkchecker', 'folder' => 'clearyvo-database-cleanup', 'alt' => ['database-junkchecker', 'wp-database-junkchecker'], 'module' => 'database',
                 'desc' => 'Database junk and the plugin that left it: Action Scheduler tables, leftovers, autoload bloat, orphaned data, revisions and transients.'],
-            'spacechecker'   => ['group' => 'cleanup', 'order' => 51, 'color' => '#6C7E99', 'name' => 'Disk Space', 'plugin' => 'Clearyvo Disk Space Analyzer', 'page' => 'wp-spacechecker', 'folder' => 'clearyvo-disk-space', 'alt' => ['spacechecker', 'wp-spacechecker', 'wp-spacechecker-free'], 'module' => 'space',
+            'spacechecker'   => ['group' => 'cleanup', 'order' => 51, 'color' => '#6C7E99', 'name' => 'Disk Space', 'plugin' => 'Clearyvo Disk Space', 'page' => 'wp-spacechecker', 'folder' => 'clearyvo-disk-space', 'alt' => ['spacechecker', 'wp-spacechecker', 'wp-spacechecker-free'], 'module' => 'space',
                 'desc' => 'What takes up your hosting space: folders, logs, forgotten archives and thumbnails. Read-only.'],
             // Server
             'hosting'        => ['group' => 'server', 'order' => 60, 'color' => '#6C7E99', 'name' => 'Hosting Checker', 'page' => 'sitechecker-hosting', 'plugin' => 'Clearyvo Hosting Checker', 'folder' => 'clearyvo-hosting-checker', 'module' => 'hosting',
@@ -1143,9 +1143,26 @@ final class WPSiteChecker_Family {
     }
 
     /** Button that leads to a tool: Open, Turn on, Activate or Get it. */
+    /**
+     * Family 3.7.3: the free Clearyvo plugins that are already in the WordPress.org directory. Only these are offered
+     * ("Install", "Get it") to a site that does not have them; a checker that is not released yet is not pointed to.
+     * Each family version lists the plugins released by then (filter wpsitechecker_wporg_live).
+     */
+    const WPORG_LIVE = ['clearyvo-media-cleanup', 'clearyvo-seo', 'clearyvo-broken-links', 'clearyvo-translate'];
+
+    /** Is the free plugin of this catalog entry in the WordPress.org directory (or a Pro add-on, sold on the site)? */
+    static function available($id) {
+        $c = self::catalog()[$id] ?? null;
+        if (!$c) return false;
+        if (!empty($c['addon']) || !empty($c['pro_only'])) return true;
+        $live = (array) apply_filters('wpsitechecker_wporg_live', self::WPORG_LIVE);
+        return !empty($c['folder']) && in_array($c['folder'], $live, true);
+    }
+
     private static function goto_button($id, $small = true, $by = null) {
         $c = self::catalog()[$id]; $cls = 'button' . ($small ? ' button-small' : '');
         list($st, $file) = self::state($id, $by);
+        if ($st === 'missing' && !self::available($id)) return '';   // 3.7.3: not released yet, nothing to offer
         $tools = self::tools();
         if ($st === 'on') {
             $u = !empty($tools[$id]['url']) ? $tools[$id]['url'] : 'admin.php?page=' . $c['page'];
@@ -1185,12 +1202,13 @@ final class WPSiteChecker_Family {
         foreach ($ids as $id) {
             if ($id === $current || !WPSiteChecker_Family_Health::requirements_met($id)) continue;
             list($st) = self::state($id, $by);
-            if ($st === 'on') continue;
+            if ($st === 'on' || ($st === 'missing' && !self::available($id))) continue;   // 3.7.3: only released plugins
             $cards .= self::card($id, $by);
             if (++$n >= 4) break;
         }
         if ($cards === '') return;
-        $sub = $hub === 'woo' ? __('Each checker is useful on its own. Store Toolkit brings the WooCommerce checkers together: one menu, one Store health score, and one-click install of every free store checker.', 'clearyvo-media-cleanup')
+        if (!self::available(self::hub($hub)['id'])) $sub = __('Each checker is useful on its own.', 'clearyvo-media-cleanup');   // 3.7.3: the hub is not released yet
+        else $sub = $hub === 'woo' ? __('Each checker is useful on its own. Store Toolkit brings the WooCommerce checkers together: one menu, one Store health score, and one-click install of every free store checker.', 'clearyvo-media-cleanup')
             : __('Each checker is useful on its own. Site Toolkit brings them together: one menu, one Site health score, and one-click install of every free checker.', 'clearyvo-media-cleanup');
         echo '<div class="wpsc-fam"><h2>' . esc_html__('More from Clearyvo', 'clearyvo-media-cleanup') . '</h2><p class="sub">' . esc_html($sub) . '</p><div class="wpsc-fam-cards">' . $cards . '</div></div>';   // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
     }

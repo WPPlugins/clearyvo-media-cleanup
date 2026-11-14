@@ -6,7 +6,7 @@
  */
 if (!defined('ABSPATH')) exit;
 
-$GLOBALS['wpsitechecker_family'][__DIR__] = '3.7.1';
+$GLOBALS['wpsitechecker_family'][__DIR__] = '3.7.3';
 
 // The interface is English only for now: ignore any translation file of the family's own plugins (clearyvo-* text domains
 // only), wherever it comes from (a language pack in wp-content/languages, an older copy of the plugin). Return false from

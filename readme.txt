@@ -4,7 +4,7 @@ Tags: unused images, delete unused images, duplicate images, media cleaner, unus
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.24.5
+Stable tag: 1.24.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -151,6 +151,9 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 
 == Changelog ==
 
+= 1.24.6 =
+* Shared Clearyvo framework 3.7.3: the pointers to other Clearyvo plugins ("Get it", "Install", "More from Clearyvo") only name plugins that are already in the WordPress.org plugin directory.
+
 = 1.24.5 =
 * Clearer wording where a feature belongs to the separate Media Cleanup Pro plugin.
 * Shared Clearyvo framework 3.7.1: the plugin installer of the shared menu installs only packages from WordPress.org and checks permissions before reading the request; "Hide for 30 days" and the review prompt check the nonce and permissions first; uninstall also removes the "Hide for 30 days" user setting and the cached WordPress.org data of the shared menu.
@@ -249,6 +252,9 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 * First release under the Clearyvo name (folder and text domain: clearyvo-media-cleanup). Settings and results of the earlier versions are kept; activating this plugin switches the earlier copy off.
 
 == Upgrade Notice ==
+
+= 1.24.6 =
+Shared Clearyvo framework 3.7.3. Settings and data are unchanged.
 
 = 1.24.5 =
 Shared Clearyvo framework 3.7.1 (security hardening of the shared menu) and clearer Pro wording.
