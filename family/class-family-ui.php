@@ -374,7 +374,30 @@ final class WPSiteChecker_UI {
 		if ( $promo && '' !== self::$page_id && ! in_array( self::$page_id, array( 'sitechecker', 'storetoolkit' ), true ) ) {
 			WPSiteChecker_Family::promo( self::$page_id );
 		}
+		self::support_line( self::$page_id );
 		echo '</div>';
+	}
+
+	/**
+	 * Family 3.8.6: "Question or problem? Ask in the support forum on WordPress.org." under the page of a free plugin
+	 * that is in the directory (its catalog folder is in WPSiteChecker_Family::WPORG_LIVE). Pro add-ons are answered
+	 * by email, never in that forum (directory rule).
+	 *
+	 * @param string $id Catalog id of the page.
+	 * @return void
+	 */
+	public static function support_line( $id ) {
+		$cat = class_exists( 'WPSiteChecker_Family', false ) ? WPSiteChecker_Family::catalog() : array();
+		$c   = isset( $cat[ $id ] ) ? $cat[ $id ] : array();
+		if ( empty( $c['folder'] ) || ! empty( $c['addon'] ) || ! empty( $c['core'] ) ) {
+			return;
+		}
+		$live = (array) apply_filters( 'wpsitechecker_wporg_live', WPSiteChecker_Family::WPORG_LIVE );
+		if ( ! in_array( $c['folder'], $live, true ) ) {
+			return;
+		}
+		$url = 'https://wordpress.org/support/plugin/' . rawurlencode( (string) $c['folder'] ) . '/';
+		echo '<p class="cvf-support-line" style="margin:24px 0 8px;color:#646970">' . esc_html__( 'Question or problem?', 'clearyvo-media-cleanup' ) . ' <a href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . esc_html__( 'Ask in the support forum on WordPress.org', 'clearyvo-media-cleanup' ) . '</a></p>';
 	}
 
 	/**
@@ -823,7 +846,7 @@ final class WPSiteChecker_UI {
 			}
 			$buttons .= self::button_html( $b );
 		}
-		echo '<div class="cvf-action-bar"' . self::attrs( array( 'id' => '' !== $args['id'] ? $args['id'] : null ) ) . '>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- attrs() escapes every value.
+		WPSiteChecker_Family::out( '<div class="cvf-action-bar"' . self::attrs( array( 'id' => '' !== $args['id'] ? $args['id'] : null ) ) . '>' );
 		echo '<div class="cvf-action-bar__main">';
 		if ( $form ) {
 			echo '<form class="cvf-action-bar__form" method="' . esc_attr( 'get' === $form['method'] ? 'get' : 'post' ) . '" action="' . esc_url( $form['action'] ) . '"' . ( '' !== self::text( $form['id'] ) ? ' id="' . esc_attr( self::text( $form['id'] ) ) . '"' : '' ) . ( '' !== self::text( $args['busy'] ) ? ' data-cvf-busy="' . esc_attr( self::text( $args['busy'] ) ) . '" data-cvf-progress="' . esc_attr( $progress ) . '" data-cvf-status="' . esc_attr( $status_id ) . '"' : '' ) . '>';
@@ -887,12 +910,16 @@ final class WPSiteChecker_UI {
 	private static function kept_query_args( array $drop ) {
 		$drop = array_merge( $drop, array( 'paged', '_wpnonce', '_wp_http_referer', 'action', 'action2', 'settings-updated' ), wp_removable_query_args() );
 		$kept = array();
-		foreach ( wp_unslash( $_GET ) as $name => $value ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- re-emits the current view's query args (sanitized) in GET links and forms.
-			$name = (string) $name;
-			if ( ! is_scalar( $value ) || in_array( $name, $drop, true ) || ! preg_match( '/^[a-zA-Z0-9_-]+$/', $name ) ) {
+		// Family 3.7.5: names through sanitize_key() (a name it would change is dropped), values unslashed and sanitised one by one.
+		foreach ( array_keys( (array) $_GET ) as $raw ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- re-emits the current view's query args (sanitized) in GET links and forms.
+			$name = sanitize_key( (string) $raw );
+			if ( '' === $name || (string) $raw !== $name || in_array( $name, $drop, true ) ) {
 				continue;
 			}
-			$kept[ $name ] = sanitize_text_field( (string) $value );
+			if ( ! isset( $_GET[ $name ] ) || ! is_scalar( $_GET[ $name ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				continue;
+			}
+			$kept[ $name ] = sanitize_text_field( wp_unslash( $_GET[ $name ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		}
 		return $kept;
 	}
@@ -968,7 +995,7 @@ final class WPSiteChecker_UI {
 				'data-target'     => $client ? self::text( $args['target'] ) : null,
 			)
 		);
-		echo '<form' . $form_attrs . '>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- attrs() escapes every value.
+		WPSiteChecker_Family::out( '<form' . $form_attrs . '>' );
 		foreach ( (array) $args['filters'] as $f ) {
 			if ( ! is_array( $f ) || empty( $f['name'] ) ) {
 				continue;
@@ -1004,7 +1031,7 @@ final class WPSiteChecker_UI {
 				$names[] = $name;
 				$active  = $active || $on;
 			}
-			echo '<div class="cvf-filter-bar__field cvf-filter-bar__check"><label for="' . esc_attr( $cid ) . '"><input' . self::attrs( $attrs ) . checked( $on, true, false ) . '> ' . esc_html( self::text( $c['label'] ) ) . '</label></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- attrs() escapes every value.
+			WPSiteChecker_Family::out( '<div class="cvf-filter-bar__field cvf-filter-bar__check"><label for="' . esc_attr( $cid ) . '"><input' . self::attrs( $attrs ) . checked( $on, true, false ) . '> ' . esc_html( self::text( $c['label'] ) ) . '</label></div>' );
 		}
 		if ( is_array( $args['search'] ) ) {
 			$s       = wp_parse_args( $args['search'], array( 'name' => 's', 'label' => __( 'Search', 'clearyvo-media-cleanup' ), 'placeholder' => __( 'Search…', 'clearyvo-media-cleanup' ), 'value' => '' ) );
@@ -1747,7 +1774,7 @@ final class WPSiteChecker_UI {
 	}
 
 	/**
-	 * Writes CSV to a stream: UTF-8 BOM, header row, then every row.
+	 * Writes CSV to a stream: header row, then every row (family 3.7.5: the UTF-8 BOM is sent by csv_download()).
 	 *
 	 * @param resource          $handle  Writable stream.
 	 * @param array             $headers Title-case column headers.
@@ -1759,8 +1786,6 @@ final class WPSiteChecker_UI {
 		if ( is_callable( $rows ) && ! is_array( $rows ) ) {
 			$rows = call_user_func( $rows );
 		}
-		// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- streaming CSV output.
-		fwrite( $handle, "\xEF\xBB\xBF" );
 		fputcsv( $handle, array_map( array( __CLASS__, 'csv_cell' ), array_values( $headers ) ), $sep, '"', '' );
 		$count = 0;
 		if ( is_array( $rows ) || $rows instanceof Traversable ) {
@@ -1778,7 +1803,6 @@ final class WPSiteChecker_UI {
 				}
 			}
 		}
-		// phpcs:enable
 		return $count;
 	}
 
@@ -1798,10 +1822,10 @@ final class WPSiteChecker_UI {
 		header( 'Content-Type: text/csv; charset=utf-8' );
 		header( 'Content-Disposition: attachment; filename="' . self::csv_filename( $module ) . '"' );
 		header( 'X-Content-Type-Options: nosniff' );
+		echo "\xEF\xBB\xBF"; // UTF-8 BOM, so spreadsheet apps read the file as UTF-8.
 		$out = fopen( 'php://output', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- streaming to php://output.
 		self::csv_stream( $out, $headers, $rows );
-		fclose( $out ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- streaming to php://output.
-		exit;
+		exit; // PHP closes the output stream.
 	}
 
 	/**

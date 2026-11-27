@@ -1,8 +1,9 @@
 /*
  * Clearyvo family UI kit (family 3.1–3.3) – the shared components of every checker. Spec: docs/UI-SPEC.md (family edition).
  * Logical properties only (RTL). Checkers must not restyle .cvf-* classes.
+ * Family 3.8.3: the custom properties are set on the kit's own elements only (was :root), so nothing outside them changes.
  */
-:root {
+[class*="cvf-"] {
 	--cvf-critical: #d63638;
 	--cvf-critical-text: #b32d2e;
 	--cvf-critical-bg: #fcf0f1;

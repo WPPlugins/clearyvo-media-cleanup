@@ -1,0 +1,13 @@
+/* Disk Space: only what the family UI kit does not cover – the ring chart with its legend, the folder tree and the bars of "Uploads by type". */
+.cvds-donut { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; }
+.cvds-donut svg { flex: none; color: #1d2327; }
+.cvds-legend { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.cvds-swatch { display: inline-block; inline-size: 11px; block-size: 11px; margin-inline-end: 6px; border-radius: 2px; vertical-align: -1px; }
+.cvds-bar { display: inline-block; min-inline-size: 1px; block-size: 8px; border-radius: 4px; background: #2271b1; vertical-align: middle; }
+.cvds-tree ul { margin: 0; padding-inline-start: 18px; list-style: none; }
+.cvds-tree > ul { padding-inline-start: 0; }
+.cvds-tree li { margin-block: 3px; overflow-wrap: anywhere; }
+.cvds-tree summary { cursor: pointer; }
+.cvds-tree .cvds-leaf { padding-inline-start: 16px; }
+.cvds-donut__total { font-size: 22px; font-weight: 600; }
+.cvds-donut__sub { font-size: 12px; }

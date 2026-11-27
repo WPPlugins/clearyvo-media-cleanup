@@ -60,12 +60,12 @@ if (!function_exists('wpsitechecker_uninstall_providers')) {
         foreach ((array) ($known[$id] ?? []) as $f) if (is_dir($base . '/' . $f)) $dirs[] = $base . '/' . $f;
         // Bundles: Site Toolkit (also under its earlier folder names) and Clearyvo Pro ship modules/<id>/.
         foreach (array_merge((array) glob($base . '/clearyvo-*/modules/' . $id . '/module.php'), (array) glob($base . '/sitechecker/modules/' . $id . '/module.php'), (array) glob($base . '/wp-sitechecker/modules/' . $id . '/module.php')) as $m) {
-            if (is_string($m) && $m !== '') $dirs[] = dirname(dirname(dirname($m)));
+            if (is_string($m) && $m !== '') $dirs[] = $base . '/' . strtok(substr(wp_normalize_path($m), strlen($base) + 1), '/');   // 3.8.7: the plugin folder
         }
         // Separate plugins built with family 3.0+ under any clearyvo-* folder name: their main file registers the copy.
         foreach ((array) glob($base . '/clearyvo-*/includes/bootstrap.php') as $b) {
             if (!is_string($b) || $b === '') continue;
-            $d = dirname(dirname($b)); $main = $d . '/' . basename($d) . '.php';
+            $d = $base . '/' . strtok(substr(wp_normalize_path($b), strlen($base) + 1), '/'); $main = $d . '/' . basename($d) . '.php';
             if (is_readable($main) && false !== strpos((string) file_get_contents($main, false, null, 0, 8192), "['wpsitechecker_copies']['" . $id . "']")) $dirs[] = $d;
         }
         $out = [];
@@ -108,7 +108,7 @@ if (!function_exists('wpsitechecker_uninstall_family_options')) {
         $own  = wp_normalize_path((string) (realpath($own_dir) ?: $own_dir));
         foreach ((array) glob($base . '/*/family/loader.php') as $l) {
             if (!is_string($l) || $l === '') continue;
-            $d = wp_normalize_path((string) (realpath(dirname(dirname($l))) ?: dirname(dirname($l))));
+            $d = $base . '/' . strtok(substr(wp_normalize_path($l), strlen($base) + 1), '/');   // 3.8.7: the plugin folder
             if ($d !== $own) return false;   // another Clearyvo plugin keeps using them
         }
         wpsitechecker_uninstall_each_site(function () { delete_option('wpsitechecker_csv_separator'); });

@@ -1,14 +1,14 @@
-=== Clearyvo Media Cleanup – Delete Unused Images & Find Duplicates ===
+=== Clearyvo Media Cleanup – Safely Delete Unused Images & Duplicates, Free Disk Space ===
 Contributors: kishollo001
-Tags: unused images, delete unused images, duplicate images, media cleaner, unused media
+Tags: delete unused images, unused images, duplicate images, media library cleanup, free disk space
 Requires at least: 6.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.24.6
+Stable tag: 1.26.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Find and delete unused Media Library images, duplicates and oversized files in uploads. Free up disk space with a restorable quarantine.
+Find unused and duplicate images and delete them safely: everything goes to a quarantine you can restore with one click. Frees disk space.
 
 == Description ==
 
@@ -84,9 +84,22 @@ On WordPress 6.9 and newer, Media Cleanup registers read-only abilities with the
 * Filter `cvmc_unused_mime_types`: MIME type prefixes the Unused in Library list looks at (default `image/`).
 * On uninstall, tables and settings are removed. Media Library items in the quarantine are restored (files back, item back in the Media Library). Quarantined files are kept (with the table that records where they belong) unless `WPMC_REMOVE_QUARANTINE_ON_UNINSTALL` is defined as true in wp-config.php; then quarantined Media Library items are deleted for good too.
 
+= Included checkers =
+
+Clearyvo Media Cleanup also includes PDF Cleanup and Disk Space, which were separate plugins before. Each one has its own page in the Clearyvo menu and can be switched off on the Plugins screen (under the plugin's description).
+
+* **PDF Cleanup:** Find unused and duplicate PDF files in the Media Library, see where each PDF is used, and remove the extras with a 30-day undo.
+* **Disk Space:** See what uses your hosting disk space: folder sizes, the largest files, uploads by type, plugins, themes, logs, leftovers and the database size.
+
+= Works with AI assistants =
+
+On WordPress 6.9 or newer, AI assistants such as Claude, ChatGPT or Cursor can use Clearyvo Media Cleanup through the official MCP Adapter plugin, with an administrator's application password: read the results, move unused image files and PDFs to the quarantine and restore them. Every change an assistant (or you) makes this way is listed under Recent changes on the Clearyvo Site health page with an Undo button, and AI access can be switched off there with one click. Nothing is sent anywhere: the assistant calls your own site.
+
 = External services =
 
 None. The scan, the quarantine and the restore run on your own server; your images are never sent anywhere.
+
+**Ask Clearyvo (assistant.clearyvo.com)** – only after an administrator clicks "Turn on Ask Clearyvo" on the Clearyvo Site health page. To connect, the site address is sent once (the service checks it by requesting the home page with `?clearyvo_assistant_verify=1`). Then, with every question: the question, the conversation and the results of the Clearyvo tools the assistant reads (for example page titles, broken link addresses, check results) are sent to the Clearyvo Assistant service, which forwards them to Anthropic's Claude API to write the answer; the service keeps only the site address and a question counter, not the conversation. No visitor data is sent. [Terms](https://clearyvo.com/terms/) · [Privacy policy](https://clearyvo.com/privacy-policy/) · Anthropic: [Privacy policy](https://www.anthropic.com/legal/privacy)
 
 == Installation ==
 
@@ -150,6 +163,61 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 6. Unused in Library: Media Library images that nothing on the site uses, with a preview, all their files and the reason – moved to the quarantine with their Media Library entry kept, so a restore brings them back completely.
 
 == Changelog ==
+
+= 1.26.6 =
+* Uploaded, not shown: after the live-page check every image no page shows is selected, on every page of the list (not only the 50 on screen), and "Move selected to quarantine" moves them all, checked again one by one. "Only this page" and "Clear selection" narrow it.
+* From Heavy images: the list shows only the heavy images the button counted, so the numbers match; one link shows the whole list.
+
+= 1.26.5 =
+* Heavy images, "Not used": a button moves them on to the list that takes whole Media Library items to the quarantine; the live-page check starts by itself there.
+* After the live-page check, the images no page shows come ticked (on the page of the list you see); untick what you want to keep.
+
+= 1.26.4 =
+* Shared Clearyvo framework 3.8.8: Ask Clearyvo also opens on the pages of Clearyvo Translate.
+
+= 1.26.3 =
+* New: "Check on the live pages" in "Uploaded to a page, but not shown on it". It opens each page the images were uploaded to, and the front page, the way a visitor sees them (theme galleries and sliders included), and marks every image as shown on a live page or not on any live page. A filter then lists only the images no page shows; images a page shows cannot be ticked or moved.
+
+= 1.26.2 =
+* Heavy images: the images nothing uses are counted per list (Unused in Library, Uploaded but not shown), as Media Library items and files, each with its own link.
+* "Attached to a post, but not shown" is now "Uploaded to a page, but not shown on it", with an explanation (usually a picture uploaded twice, or taken out of the text later).
+* Lists with checkboxes: "Select all on this page" in the header.
+
+= 1.26.1 =
+* Heavy images: every row says whether the image is in use, not used on any page, or attached but not shown, and a Use filter shows only one kind. Heavy images that nothing uses are counted with a link to the lists where they can go to the quarantine.
+* Heavy images in use: "How to make them lighter" lists what to do (scale down, PNG photos to JPEG or WebP, WebP, compression), and pictures larger than 2560 px get a "Scale down" button that opens WordPress's own image editor.
+* Tested with WordPress 7.2. Shared Clearyvo framework 3.8.7.
+
+= 1.26.0 =
+* New: "All images" (click "Image files scanned" on the Overview) shows what the scanned files are (Media Library images, sizes WordPress made, full-size originals, files outside the Media Library, plugin and backup folders), which folders hold them and their format, with their size and share. Every row opens its files with a preview and where each is used.
+* Heavy images: the list starts with its totals and an estimate of what compression and WebP would save, split into PNG photos, pictures larger than 2560 px and other images over 300 KB. Information only, in place of the Pro box.
+* "Attached to a post, but not shown" is grouped by post: open the page to see whether it shows the pictures, then list that post's images and tick them in one go. "Show as one list" keeps the old view.
+* Rows per page: 50, 100 or 200, remembered for you.
+
+= 1.25.3 =
+* After a restore or a delete in the quarantine, the result stays on screen at the top of the list after the page reloads.
+* "More from Clearyvo" shows each plugin once (no second Media Cleanup card with the PDF Cleanup text).
+* A link to the support forum on WordPress.org under every page.
+* Shared Clearyvo framework 3.8.6.
+
+= 1.25.2 =
+* Ask Clearyvo is now the first thing on Site health: a question bar with suggested questions right above the score, and on every other Clearyvo page an "Ask Clearyvo" button opens it in a side panel (one conversation everywhere). Enter sends, Shift+Enter makes a new line.
+* The Privacy and Terms links of Ask Clearyvo point to the right pages on clearyvo.com.
+* The plugin description on WordPress.org leads with the restorable quarantine; clearer name and tags.
+* Shared Clearyvo framework 3.8.5.
+
+= 1.25.1 =
+* New: PDF Cleanup (unused and duplicate PDFs of the Media Library, with a 30-day quarantine) and Disk Space (what uses your hosting disk space: folder sizes, the largest files, uploads by type, logs, leftovers and the database size) are now part of Clearyvo Media Cleanup. Settings, results and the PDF quarantine of the separate plugins are kept; you can delete those plugins.
+* New: AI assistants (WordPress 6.9 Abilities API with the MCP Adapter plugin) can move unused image files and PDFs to the quarantine and restore them. Every move is listed under Recent changes with an Undo button; nothing is deleted by an assistant.
+* New: Ask Clearyvo on the Site health page: ask about your site in your own words; the assistant reads the results, runs checks and makes fixes when you click Allow. Off until you turn it on; free 30 questions a month (300 with Clearyvo Pro).
+* New: AI access can be set to Full access, Read only or Off on the Clearyvo Site health page, and every action an assistant can take can first be tried with dry_run (it shows what would change, nothing changes).
+* New: the checks run on the server too, so an AI assistant (or the Autopilot of Clearyvo Pro) can start them (clearyvo/run-check), and clearyvo/next-actions lists what to do next across every Clearyvo tool.
+* New: changes you make on the plugin's own pages are listed under Recent changes as well, with Undo.
+* New: when a separate Clearyvo plugin is now included in a bigger one, a notice offers to deactivate it (settings and results are kept).
+* Shared Clearyvo framework 3.8.1.
+
+= 1.24.7 =
+* Shared Clearyvo framework 3.7.8: the WordPress.org review hardening of the shared menu (wp_kses() on assembled blocks, sanitised query names), the current names of the other Clearyvo plugins (Clearyvo Broken Links), and Clearyvo Site Backup listed as a separate product.
 
 = 1.24.6 =
 * Shared Clearyvo framework 3.7.3: the pointers to other Clearyvo plugins ("Get it", "Install", "More from Clearyvo") only name plugins that are already in the WordPress.org plugin directory.
@@ -252,6 +320,39 @@ A read-only REST route for the Clearyvo Site Inspector Mac app. It shows the Sit
 * First release under the Clearyvo name (folder and text domain: clearyvo-media-cleanup). Settings and results of the earlier versions are kept; activating this plugin switches the earlier copy off.
 
 == Upgrade Notice ==
+
+= 1.26.6 =
+All images no live page shows are selected at once, on every page of the list.
+
+= 1.26.5 =
+From Heavy images to the quarantine in one go, with the unused images ticked after the live-page check.
+
+= 1.26.4 =
+Live-page check of uploaded images, and Ask Clearyvo on the Translate pages.
+
+= 1.26.3 =
+Check on the live pages which uploaded images are really not shown.
+
+= 1.26.2 =
+Clearer unused counts, "Uploaded, not shown" explained, and Select all on this page.
+
+= 1.26.1 =
+Heavy images show which ones are in use and how to make them lighter.
+
+= 1.26.0 =
+See where the space goes (All images), what compression would save, and the attached images grouped by post.
+
+= 1.25.3 =
+Clearer result after a restore; fixed Clearyvo cards.
+
+= 1.25.2 =
+Ask Clearyvo at the top of Site health and on every Clearyvo page.
+
+= 1.25.1 =
+PDF Cleanup and Disk Space are now included, and AI assistants can clean up media through the quarantine (with undo).
+
+= 1.24.7 =
+Shared Clearyvo framework 3.7.8. Settings and data are unchanged.
 
 = 1.24.6 =
 Shared Clearyvo framework 3.7.3. Settings and data are unchanged.

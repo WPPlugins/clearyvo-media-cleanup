@@ -196,7 +196,7 @@ final class WPSiteChecker_Family_Review {
             . self::form($id, 'later', __('Later', 'clearyvo-media-cleanup'), 'button')
             . self::form($id, 'never', __('Don\'t ask again', 'clearyvo-media-cleanup'), 'button-link cvf-review__never')
             . '</div></div>';
-        echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts above.
+        WPSiteChecker_Family::out($html);
     }
 
     /** Allow the redirect to WordPress.org's review form (the "Rate" form post). */

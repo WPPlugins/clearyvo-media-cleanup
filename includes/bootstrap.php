@@ -16,10 +16,10 @@ if (!function_exists('wpmc_boot')) {
     function wpmc_boot($base_file, $in_core = false) {
         list( $base_file, $in_core ) = wpsitechecker_boot_base( dirname( __DIR__ ), $base_file, $in_core );   // always this copy's own files
         if (defined('WPMC_VERSION')) return;
-        define('WPMC_VERSION', '1.24.6');
+        define('WPMC_VERSION', '1.26.6');
         define('WPMC_FILE', $base_file);
         define('WPMC_IN_CORE', (bool) $in_core);
-        foreach (['db', 'edition', 'images', 'scan', 'rules', 'quarantine', 'unused', 'bulk', 'optimize', 'compress', 'admin', 'admin-opt', 'admin-plus', 'admin-pro', 'abilities'] as $wpmc_part) {
+        foreach (['db', 'edition', 'images', 'scan', 'rules', 'quarantine', 'unused', 'live', 'bulk', 'optimize', 'compress', 'admin', 'admin-opt', 'admin-plus', 'admin-pro', 'abilities'] as $wpmc_part) {
             $wpmc_file = (string) apply_filters('wpmc_part_file', __DIR__ . '/class-wpmc-' . $wpmc_part . '.php', $wpmc_part);
             if (is_file($wpmc_file)) require_once $wpmc_file;
         }
@@ -31,6 +31,7 @@ if (!function_exists('wpmc_boot')) {
             add_action('admin_init', ['WPMC_Compress', 'sync_schedule']);   // the background event exists exactly while it is switched on
         }
         if (class_exists('WPMC_Bulk', false)) WPMC_Bulk::init();   // with Clearyvo Pro
+        if (class_exists('WPMC_Live', false)) WPMC_Live::init();   // 1.26.3: live-page check of "Uploaded, not shown"
         WPMC_Unused::init();   // 1.24.0: unused Media Library items (post status, 404 watch of quarantined files)
         WPMC_Admin::init();
         if (class_exists('WPMC_Abilities', false)) WPMC_Abilities::init();   // WordPress 6.9+: read-only results for AI assistants and automation
@@ -103,7 +104,7 @@ if ( ! function_exists( 'wpsitechecker_boot_base' ) ) {
 		$own = '';
 		if ( function_exists( $fn ) ) {
 			$r   = new ReflectionFunction( $fn );
-			$own = dirname( dirname( (string) $r->getFileName() ) );
+			$own = untrailingslashit( plugin_dir_path( dirname( (string) $r->getFileName() ) ) );   // the plugin folder (<plugin>/includes/bootstrap.php)
 		}
 		return wpsitechecker_boot_base( $own, $base_file, $in_core );
 	}

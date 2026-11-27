@@ -266,6 +266,7 @@ final class WPMC_Unused {
         $parent = (int) $post->post_parent > 0 ? get_post((int) $post->post_parent) : null;
         $attached = $parent && !in_array($parent->post_status, ['trash', 'auto-draft', 'inherit'], true) && $parent->post_type !== 'revision';
         if ($row->cat === 'unused' && $attached) throw new Exception(esc_html__('now attached to a post', 'clearyvo-media-cleanup'));
+        if ($row->cat === 'attached' && class_exists('WPMC_Live', false) && WPMC_Live::state($id) === 'shown') throw new Exception(esc_html__('shown on a live page', 'clearyvo-media-cleanup'));   // 1.26.3
         $rels = self::files_of($id);
         if (!$rels || WPMC_Scan::relative((string) $row->path) !== $rels[0]) throw new Exception(esc_html__('its file changed since the scan', 'clearyvo-media-cleanup'));
         $meta = wp_get_attachment_metadata($id);

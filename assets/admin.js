@@ -98,10 +98,68 @@
   function updateCount() {
     boxes().forEach(function (b) { var c = b.closest('.wpmc-card'); if (c) c.classList.toggle('sel', b.checked); });
     var c = $('#wpmc-count'); if (!c || c.dataset.cat) return;   // lists of proposed files show the server-side count
+    c.textContent = '';
+    if (ALL && ALL.on) {
+      var ids = allIds(), bytesA = ALL.bytes;
+      boxes().forEach(function (b) { if (!b.checked && ALL.ids.indexOf(b.value) >= 0) bytesA -= Number(b.dataset.size) || 0; });
+      c.appendChild(document.createTextNode(f(T.selectedAll, ids.length) + ' (' + fmt(Math.max(0, bytesA)) + ') · '));
+      c.appendChild(link(T.onlyThisPage, function () { ALL.on = false; updateCount(); }));
+      return;
+    }
     var sel = selected(), bytes = sel.reduce(function (v, b) { return v + (Number(b.dataset.size) || 0); }, 0);
-    c.textContent = sel.length ? f(T.selected, sel.length) + (bytes ? ' (' + fmt(bytes) + ')' : '') : '';
+    c.textContent = sel.length ? f(T.selected, sel.length) + (bytes ? ' (' + fmt(bytes) + ')' : '') + ' · ' : '';
+    if (ALL) c.appendChild(link(f(T.selAllPages, ALL.ids.length), function () { ALL.on = true; boxes().forEach(function (x) { if (!x.disabled) x.checked = true; }); updateCount(); }));
   }
-  document.addEventListener('change', function (e) { if (e.target.classList && e.target.classList.contains('wpmc-cb')) updateCount(); });
+  // 1.26.6: the whole list (every page) as one selection: #wpmc-all holds its ids; unticked rows of this page are left out.
+  var ALL = (function () {
+    var d = $('#wpmc-all'); if (!d) return null;
+    return { on: true, ids: (d.dataset.ids || '').split(',').filter(Boolean), bytes: Number(d.dataset.bytes) || 0 };
+  })();
+  function allIds() {
+    var off = {}; boxes().forEach(function (b) { if (!b.checked) off[b.value] = 1; });
+    return ALL.ids.filter(function (id) { return !off[id]; });
+  }
+  function link(text, fn) {
+    var a = document.createElement('a'); a.href = '#'; a.textContent = text;
+    a.addEventListener('click', function (ev) { ev.preventDefault(); fn(); });
+    return a;
+  }
+  document.addEventListener('change', function (e) {
+    if (!e.target.classList) return;
+    // 1.26.2: "Select all on this page" in the header of a list
+    if (e.target.classList.contains('wpmc-cb-all')) {
+      var tbl = e.target.closest('table'), on = e.target.checked;
+      if (tbl) tbl.querySelectorAll('.wpmc-cb').forEach(function (b) { if (!b.disabled) b.checked = on; });
+      updateCount();
+      return;
+    }
+    if (e.target.classList.contains('wpmc-cb')) {
+      updateCount();
+      var t = e.target.closest('table'), all = t && t.querySelector('.wpmc-cb-all');
+      if (all) { var bs = Array.prototype.filter.call(t.querySelectorAll('.wpmc-cb'), function (b) { return !b.disabled; }); all.checked = bs.length > 0 && bs.every(function (b) { return b.checked; }); }
+    }
+  });
+
+  // ---- live-page check (1.26.3) ------------------------------------------------------
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-wpmc-live]');
+    if (!b) return;
+    e.preventDefault();
+    var box = b.closest('.wpmc-live'), st = box && box.querySelector('.wpmc-live-status'), pid = box ? Number(box.dataset.post || 0) : 0;
+    b.disabled = true;
+    function step(pos) {
+      return post('wpmc_live_check', { post: pid, pos: pos }, 90000).then(function (d) {
+        if (st) st.textContent = (d.total ? Math.min(d.pos, d.total) + ' / ' + d.total + ' · ' : '') + (d.notes && d.notes.length ? d.notes.join(' ') : '');
+        if (!d.done) return step(d.pos);
+        var u = new URL(location.href); u.searchParams.set('live', 'absent'); u.searchParams.delete('paged'); u.searchParams.delete('live_auto'); location.href = u.toString();
+      });
+    }
+    if (st) st.textContent = '…';
+    step(0).catch(function (er) { b.disabled = false; if (st) st.textContent = er.message; });
+  });
+
+  // 1.26.5: arriving from Heavy images ("Move these items to the quarantine"): the check starts by itself.
+  (function () { var a = document.querySelector('.wpmc-live[data-auto="1"] [data-wpmc-live]'); if (a) setTimeout(function () { a.click(); }, 300); })();
 
   // ---- quarantine -------------------------------------------------------------------
   function qStatus(t, html) { var s = $('#wpmc-q-status'); if (!s) return; if (html) s.innerHTML = t; else s.textContent = t; }
@@ -197,7 +255,8 @@
       var msgs = [];
       for (var i = 0; i < ids.length; i += 25) { msgs.push((await post(action, { ids: ids.slice(i, i + 25).join(',') }, 120000)).message); }
       qStatus(msgs.join(' '));
-      setTimeout(function () { location.reload(); }, 2000);
+      try { sessionStorage.setItem('wpmcFlash', msgs.join(' ')); } catch (e2) {}   // 1.25.3: shown again after the reload
+      setTimeout(function () { location.reload(); }, 1200);
     } catch (e) { qStatus(f(T.error, e.message)); busy = false; lockButtons(false); }
   }
 
@@ -223,9 +282,9 @@
     }
     if (a === 'scan-cancel') { e.preventDefault(); cancelScan(); return; }
     if (a === 'select-page') { boxes().forEach(function (x) { x.checked = true; }); updateCount(); }
-    else if (a === 'clear') { boxes().forEach(function (x) { x.checked = false; }); updateCount(); }
+    else if (a === 'clear') { if (ALL) ALL.on = false; boxes().forEach(function (x) { x.checked = false; }); updateCount(); }
     else if (a === 'run') {
-      var ids = selected().map(function (x) { return x.value; });
+      var ids = ALL && ALL.on ? allIds() : selected().map(function (x) { return x.value; });
       if (!ids.length) { qStatus(T.nothingSel); return; }
       quarantine({ ids: ids, kind: b.dataset.kind || '' });
     }
@@ -254,4 +313,14 @@
     isBusy: function () { return busy; }, setBusy: function (v) { busy = !!v; }
   };
   updateCount();
+  // 1.25.3: the result of a restore or delete stays visible after the page reloads, at the top of the list.
+  (function () {
+    var m = ''; try { m = sessionStorage.getItem('wpmcFlash') || ''; sessionStorage.removeItem('wpmcFlash'); } catch (e) {}
+    if (!m) return;
+    var n = document.createElement('div'); n.className = 'notice notice-success inline wpmc-flash'; n.setAttribute('role', 'status');
+    var p = document.createElement('p'); p.textContent = m; n.appendChild(p);
+    var at = document.querySelector('.cvf-subnav') || document.querySelector('.wrap h1');
+    if (at && at.parentNode) at.parentNode.insertBefore(n, at.nextSibling); else return;
+    try { n.scrollIntoView({ block: 'center' }); } catch (e) {}
+  })();
 })();

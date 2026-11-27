@@ -83,8 +83,7 @@ final class WPSiteChecker_Family_Copies {
         if (!is_string($fn) || !function_exists($fn)) return null;
         foreach (self::$booted as $b) if (($b['boot'] ?? '') === $fn) return null;   // started by us
         try { $file = (string) (new ReflectionFunction($fn))->getFileName(); } catch (Throwable $e) { return null; }
-        $dir  = dirname(dirname($file));                                         // .../<copy>/includes/bootstrap.php
-        if (basename(dirname($file)) === 'seo') $dir = dirname(dirname($file));  // .../<copy>/seo/boot.php
+        $dir  = self::plugin_root($file);   // 3.8.7: the plugin folder from plugin_basename(), no dirname() chains
         $main = is_file($dir . '/module.php') ? $dir . '/module.php' : $dir . '/' . basename($dir) . '.php';
         $ver = ''; $name = '';
         if (is_file($main) && function_exists('get_file_data')) {
@@ -189,11 +188,23 @@ final class WPSiteChecker_Family_Copies {
         return false;
     }
 
+    /**
+     * Folder of the plugin a file belongs to (3.8.7): the first part of plugin_basename() under the plugins folder;
+     * a file outside it gives its own folder.
+     */
+    static function plugin_root($file) {
+        $file = wp_normalize_path((string) $file);
+        $rel  = plugin_basename($file);
+        $seg  = strtok($rel, '/');
+        if ($seg !== false && $seg !== $rel) return wp_normalize_path(trailingslashit(WP_PLUGIN_DIR) . $seg);
+        return wp_normalize_path(plugin_dir_path($file));
+    }
+
     /** Main plugin file of a copy (a bundle's module.php belongs to the bundle's main file). */
     private static function plugin_file_of($main) {
         $main = wp_normalize_path((string) $main);
         if (basename($main) !== 'module.php') return $main;
-        $root = dirname(dirname(dirname($main)));   // .../<bundle>/modules/<id>/module.php
+        $root = self::plugin_root($main);   // .../<bundle>/modules/<id>/module.php
         $f = $root . '/' . basename($root) . '.php';
         return is_file($f) ? $f : '';
     }

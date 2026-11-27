@@ -1,0 +1,61 @@
+/*
+ * PDF Cleanup: only what the family UI kit does not cover – the sticky selection bar, the groups of the duplicate
+ * manager and the result messages of a cleanup. Shared components come from the kit and are not restyled here.
+ */
+.wppdf-hint, .wppdf-small, .wppdf-muted { color: #646970; }
+.wppdf-hint { max-inline-size: 80ch; margin-block: 0 12px; }
+.wppdf-small { font-size: 12px; }
+.wppdf-file { display: block; margin-block-start: 2px; padding: 0; background: none; color: #50575e; font-size: 12px; overflow-wrap: anywhere; }
+.wppdf-table td { vertical-align: top; }
+.wppdf-table .check-column { padding-block: 10px; padding-inline: 10px 0; }
+.wppdf-table tr.wppdf-gone td { opacity: .45; text-decoration: line-through; }
+.wppdf-table tr.wppdf-blocked td { background: #fcf9e8; }
+.wppdf-where { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.wppdf-where li { margin-block: 0 4px; overflow-wrap: anywhere; }
+.wppdf-where code { font-size: 12px; overflow-wrap: anywhere; }
+.wppdf-kind { display: inline-block; padding-block: 0; padding-inline: 7px; border: 1px solid currentColor; border-radius: 10px; color: #135e96; font-size: 11px; line-height: 1.6; vertical-align: middle; }
+.wppdf-kind.possible { color: #7a5700; }
+.wppdf-st { color: #646970; font-size: 12px; }
+
+/* Selection bar: count of the ticked files and the move button */
+.wppdf-actionbar { position: sticky; top: 32px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block: 0 12px; padding-block: 10px; padding-inline: 12px; background: #fff; border: 1px solid #dcdcde; border-radius: 8px; box-shadow: 0 2px 6px rgba(0, 0, 0, .05); }
+.wppdf-sel { flex: 1 1 auto; color: #3c434a; }
+.wppdf-msg { margin-block: 0 12px; font-size: 13px; }
+.wppdf-msg:empty { display: none; }
+.wppdf-msg:not(:empty) { padding-block: 10px; padding-inline: 14px; background: #fff; border: 1px solid #dcdcde; border-inline-start: 4px solid #2271b1; border-radius: 8px; }
+.wppdf-msg.ok { border-inline-start-color: #00a32a; }
+.wppdf-msg.err { border-inline-start-color: #d63638; color: #b32d2e; }
+.wppdf-skip { margin-block: 4px 0; margin-inline-start: 18px; list-style: disc; }
+.wppdf-clean-group { margin-block: 0 16px; }
+.wppdf-group-h { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; margin-block: 0 8px; font-size: 13px; color: #50575e; }
+.wppdf-group-h strong { color: #1d2327; }
+
+/* Duplicate manager: one box per group, one card per copy */
+.wppdf-group { margin-block: 0 14px; padding: 14px; background: #fff; border: 1px solid #dcdcde; border-radius: 8px; }
+.wppdf-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-block-start: 10px; }
+.wppdf-card { display: flex; flex-direction: column; gap: 4px; min-inline-size: 0; padding: 12px; background: #fff; border: 1px solid #dcdcde; border-inline-start: 4px solid #c3c4c7; border-radius: 8px; }
+.wppdf-card.keep { border-inline-start-color: #00a32a; background: #edfaef; }
+.wppdf-card.candidate { border-inline-start-color: #dba617; background: #fcf9e8; }
+.wppdf-card.gone { opacity: .45; }
+.wppdf-card code { padding: 0; background: none; color: #50575e; font-size: 11px; overflow-wrap: anywhere; }
+.wppdf-pick, .wppdf-delpick { display: flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.wppdf-delpick { font-weight: 400; }
+.wppdf-meta { font-size: 12px; color: #50575e; }
+.wppdf-actions { font-size: 12px; }
+.wppdf-badge { align-self: flex-start; padding-block: 0; padding-inline: 7px; border: 1px solid currentColor; border-radius: 10px; background: #fff; font-size: 12px; font-weight: 600; line-height: 1.6; }
+.wppdf-badge.keep { color: #00702b; }
+.wppdf-badge.candidate { color: #7a5700; }
+
+@media (max-width: 782px) {
+	.wppdf-actionbar { top: 46px; }
+}
+@media (max-width: 600px) {
+	.wppdf-actionbar { position: static; }
+}
+/* The tables of the Clean up groups line up with each other */
+.wppdf-clean-group .wppdf-table { table-layout: fixed; }
+.wppdf-clean-group .wppdf-table .check-column { inline-size: 2.2em; }
+.wppdf-clean-group .wppdf-table .column-severity { inline-size: 90px; }
+.wppdf-clean-group .wppdf-table th:nth-child(3) { inline-size: 32%; }
+.wppdf-clean-group .wppdf-table th:nth-child(4) { inline-size: 80px; }
+.wppdf-clean-group .wppdf-table .column-status { inline-size: 130px; }

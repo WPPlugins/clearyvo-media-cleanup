@@ -11,7 +11,9 @@ if (!defined('ABSPATH')) exit;
  */
 final class WPMC_Admin {
     private static $hook = '';   // the screen id WordPress gives the page: it depends on the menu it sits in
-    const VIEWS = ['exact', 'orphan', 'visual', 'orig', 'unused', 'attached', 'similar', 'regdup', 'heavy', 'speed', 'reports', 'quarantine', 'settings'];
+    const VIEWS = ['exact', 'orphan', 'visual', 'orig', 'unused', 'attached', 'similar', 'regdup', 'heavy', 'all', 'speed', 'reports', 'quarantine', 'settings'];   // 1.26.0: 'all'
+    /** 1.26.0: rows per page a person can choose (kept per user). */
+    const PER_CHOICES = [50, 100, 200];
     /** Lists that are only reviewed (or, for 'attached', lower confidence): not in the score, not in "Fix these first". */
     const REVIEW = ['similar', 'regdup', 'attached'];
     /** Quarantine rows: single files ('quarantined') and whole Media Library items ('q_att', 1.24.0). */
@@ -84,8 +86,8 @@ final class WPMC_Admin {
                 'desc' => __('WordPress keeps the original of every big upload next to its 2560 px copy. Visitors never get it; it only takes disk space. The 2560 px copy stays and becomes the original.', 'clearyvo-media-cleanup')],
             'unused'  => ['title' => __('Unused in the Media Library', 'clearyvo-media-cleanup'), 'dec' => 'candidate', 'sev' => 'warning', 'nav' => __('Unused in Library', 'clearyvo-media-cleanup'),
                 'desc' => __('Media Library images that nothing on the site uses: not in any content, featured image, gallery, widget, menu, theme setting, option or page-builder data. Each goes to the quarantine with all its sizes; its Media Library entry is kept, so it can be restored completely.', 'clearyvo-media-cleanup')],
-            'attached' => ['title' => __('Attached to a post, but not shown', 'clearyvo-media-cleanup'), 'dec' => 'candidate', 'sev' => 'notice', 'nav' => __('Attached, not shown', 'clearyvo-media-cleanup'),
-                'desc' => __('Media Library images uploaded to a post that does not show them, and not used anywhere else. Less certain than the unused list (a theme or plugin may show a post\'s attached images), so nothing is ticked: check them first.', 'clearyvo-media-cleanup')],
+            'attached' => ['title' => __('Uploaded to a page, but not shown on it', 'clearyvo-media-cleanup'), 'dec' => 'candidate', 'sev' => 'notice', 'nav' => __('Uploaded, not shown', 'clearyvo-media-cleanup'),
+                'desc' => __('Images uploaded while a post or page was edited, which that page no longer shows and nothing else uses: typically a picture uploaded twice (WordPress adds -1 to the name of the second file) or taken out of the text later. A theme or plugin may still show a page\'s uploaded images (an automatic gallery, a slider), so nothing is ticked: look at the page first.', 'clearyvo-media-cleanup')],
             'heavy'   => ['title' => __('Heavy and oversized images', 'clearyvo-media-cleanup'), 'dec' => '', 'sev' => 'warning', 'nav' => __('Heavy images', 'clearyvo-media-cleanup'),
                 'desc' => __('Images the site serves that are heavier than 300 KB, larger than 2560 px, or PNG photos. They slow pages down, mostly on mobile.', 'clearyvo-media-cleanup')],
             'similar' => ['title' => __('Similar, but not proven the same', 'clearyvo-media-cleanup'), 'dec' => 'similar', 'sev' => 'notice', 'nav' => __('Similar', 'clearyvo-media-cleanup'),
@@ -172,6 +174,9 @@ final class WPMC_Admin {
                 'error'         => /* translators: %s: value */ __('Error: %s. Reload the page; the scan can be resumed from where it stopped.', 'clearyvo-media-cleanup'),
                 'cancelConfirm' => __('Stop the scan? Its progress is discarded.', 'clearyvo-media-cleanup'),
                 'selected'      => /* translators: %d: number */ __('%d selected', 'clearyvo-media-cleanup'),
+                'selectedAll'   => /* translators: %d: number */ __('%d selected on every page of the list', 'clearyvo-media-cleanup'),
+                'selAllPages'   => /* translators: %d: number */ __('Select all %d (every page)', 'clearyvo-media-cleanup'),
+                'onlyThisPage'  => __('Only this page', 'clearyvo-media-cleanup'),
                 'nothingSel'    => __('Select at least one file first.', 'clearyvo-media-cleanup'),
                 'checking'      => /* translators: %1$d: number, %2$d: number */ __('Checking each file against the live site (nothing is moved yet)… %1$d checked, %2$d can be moved', 'clearyvo-media-cleanup'),
                 'noneOk'        => __('No file passed the safety checks, so nothing was moved. The reasons are listed below.', 'clearyvo-media-cleanup'),
@@ -321,6 +326,49 @@ final class WPMC_Admin {
     }
 
     /** Checkbox of a proposed file: ticked from the start, unless the user un-ticked it (kept on the server, so it holds on every page). */
+    /** 1.26.3: the Live pages filter of the attached list: '' | absent | shown | unchecked. */
+    private static function live_filter() {
+        return class_exists('WPMC_Live', false) ? WPSiteChecker_UI::filter_value('live', ['absent', 'shown', 'unchecked']) : '';
+    }
+
+    /** 1.26.3: SQL condition of the Live pages filter (integers only). */
+    private static function live_sql() {
+        $f = self::live_filter();
+        if ($f === '') return '';
+        $ids = [];
+        foreach (WPMC_Live::all() as $id => $x) if ($f === 'unchecked' || ($x['s'] ?? '') === $f) $ids[] = (int) $id;
+        if ($f === 'unchecked') return $ids ? ' AND att_id NOT IN (' . implode(',', $ids) . ')' : '';
+        return $ids ? ' AND att_id IN (' . implode(',', $ids) . ')' : ' AND 1=0';
+    }
+
+    /**
+     * 1.26.3: "Check on the live pages": opens the pages (and the front page) as a visitor and marks each item shown or
+     * not shown; then the list can show only the ones no live page shows.
+     */
+    private static function live_bar($parent) {
+        $all = WPMC_Live::all();
+        $shown = 0; $absent = 0;
+        foreach ($all as $x) { if (($x['s'] ?? '') === 'shown') $shown++; elseif (($x['s'] ?? '') === 'absent') $absent++; }
+        $h = '<div class="wpmc-live" data-post="' . (int) $parent . '"' . (self::nav_arg('live_auto') === '1' ? ' data-auto="1"' : '') . '><p><button type="button" class="button button-primary" data-wpmc-live="1">' . esc_html($all ? __('Check the live pages again', 'clearyvo-media-cleanup') : __('Check on the live pages', 'clearyvo-media-cleanup')) . '</button> '
+            . '<span class="wpmc-live-status" aria-live="polite">';
+        if ($all) {
+            $h .= esc_html(sprintf(/* translators: 1: number, 2: number */ __('Checked: %1$s not on any live page, %2$s shown on a live page.', 'clearyvo-media-cleanup'), self::n($absent), self::n($shown)))
+                . ' <a href="' . esc_url(self::url(['view' => 'attached', 'live' => 'absent'])) . '">' . esc_html__('Show only the ones no page shows', 'clearyvo-media-cleanup') . ' &rarr;</a>';
+        } else {
+            $h .= esc_html__('Opens each page these images were uploaded to, and the front page, the way a visitor sees them (theme galleries and sliders included), and looks for every file of each image. About a second per page.', 'clearyvo-media-cleanup');
+        }
+        WPSiteChecker_UI::html($h . '</span></p></div>');
+    }
+
+    /**
+     * 1.26.2: header cell of a list with checkboxes: "Select all on this page" (the boxes of this table that can be
+     * ticked). Media Cleanup Pro keeps its own selection across pages, so it gets the plain cell.
+     */
+    private static function check_head() {
+        if (self::bulk()) return '<td class="check-column"><span class="screen-reader-text">' . esc_html__('Select', 'clearyvo-media-cleanup') . '</span></td>';
+        return '<td class="check-column"><input type="checkbox" class="wpmc-cb-all" aria-label="' . esc_attr__('Select all on this page', 'clearyvo-media-cleanup') . '" title="' . esc_attr__('Select all on this page', 'clearyvo-media-cleanup') . '"></td>';
+    }
+
     static function pick_box($r) {
         $off = self::blocked() !== '';   // 1.24.2: nothing can be moved now (outdated scan…): the box cannot be ticked
         if (self::bulk_cat((string) ($r->cat ?? ''))) {   // Media Cleanup Pro: ticked from the start, held across pages
@@ -455,6 +503,176 @@ final class WPMC_Admin {
     private static function pro_ready() { return class_exists('WPMC_Admin_Pro', false) && (WPMC_Edition::has('compress') || WPMC_Edition::has('webp')); }
 
     /** [files, bytes] of the "Heavy and oversized images" list (each file once, whatever the number of reasons). */
+    /** 1.26.0: rows per page of the lists: ?per=50|100|200, remembered for the user. */
+    private static function per() {
+        static $per = null;
+        if ($per !== null) return $per;
+        $uid = get_current_user_id();
+        $p = absint(self::nav_arg('per'));
+        if (in_array($p, self::PER_CHOICES, true)) {
+            if ((int) get_user_meta($uid, 'wpmc_per_page', true) !== $p) update_user_meta($uid, 'wpmc_per_page', $p);
+            return $per = $p;
+        }
+        $m = (int) get_user_meta($uid, 'wpmc_per_page', true);
+        return $per = in_array($m, self::PER_CHOICES, true) ? $m : self::PER_PAGE;
+    }
+
+    /** 1.26.0: "Rows per page: 50 · 100 · 200" above a list that has more than one page of 50. */
+    private static function per_html() {
+        $cur = self::per();
+        $out = [];
+        foreach (self::PER_CHOICES as $n) {
+            $out[] = $n === $cur ? '<strong aria-current="true">' . (int) $n . '</strong>'
+                : '<a href="' . esc_url(remove_query_arg('paged', add_query_arg('per', $n))) . '">' . (int) $n . '</a>';
+        }
+        return '<p class="wpmc-per">' . esc_html__('Rows per page:', 'clearyvo-media-cleanup') . ' ' . implode(' · ', $out) . '</p>';
+    }
+
+    /**
+     * 1.26.0: totals of the heavy list and what compression would save: [files, bytes, estimated bytes after,
+     * png photos, their bytes, over 2560 px, their bytes, others, their bytes]. The estimate assumes a well-compressed
+     * photo of about 0.12 byte per pixel (WebP quality ~80), at most 2560 px on the longest side, never more than now.
+     */
+    static function heavy_summary() {
+        global $wpdb;
+        $lp = self::list_params('heavy');
+        $r = $wpdb->get_row($wpdb->prepare("SELECT COUNT(*) n, COALESCE(SUM(size),0) b,
+            COALESCE(SUM(CASE WHEN w>0 AND h>0 THEN LEAST(size, GREATEST(20480, w*h*LEAST(1, 6553600.0/(GREATEST(w,h)*GREATEST(w,h)))*0.12)) ELSE size*0.5 END),0) est,
+            COALESCE(SUM(CASE WHEN LOWER(path) LIKE %s AND size>512000 THEN 1 ELSE 0 END),0) png_n,
+            COALESCE(SUM(CASE WHEN LOWER(path) LIKE %s AND size>512000 THEN size ELSE 0 END),0) png_b,
+            COALESCE(SUM(CASE WHEN NOT (LOWER(path) LIKE %s AND size>512000) AND GREATEST(w,h)>%d THEN 1 ELSE 0 END),0) big_n,
+            COALESCE(SUM(CASE WHEN NOT (LOWER(path) LIKE %s AND size>512000) AND GREATEST(w,h)>%d THEN size ELSE 0 END),0) big_b
+            FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected')))",
+            $lp[3], $lp[3], $lp[3], self::MAX_PX, $lp[3], self::MAX_PX, WPMC_DB::t('files'), $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7]));
+        $n = (int) ($r->n ?? 0); $b = (int) ($r->b ?? 0);
+        $pn = (int) ($r->png_n ?? 0); $pb = (int) ($r->png_b ?? 0); $gn = (int) ($r->big_n ?? 0); $gb = (int) ($r->big_b ?? 0);
+        return ['n' => $n, 'b' => $b, 'after' => min($b, (int) round((float) ($r->est ?? 0))), 'png_n' => $pn, 'png_b' => $pb, 'big_n' => $gn, 'big_b' => $gb, 'other_n' => max(0, $n - $pn - $gn), 'other_b' => max(0, $b - $pb - $gb)];
+    }
+
+    /** 1.26.0: the numbers above the heavy list, information only (no locked buttons, no Pro box). */
+    private static function heavy_summary_html($pro) {
+        $h = self::heavy_summary();
+        if (!$h['n']) return '';
+        $save = max(0, $h['b'] - $h['after']);
+        $parts = [];
+        /* translators: %1$s: number, %2$s: size */
+        if ($h['png_n']) $parts[] = sprintf(__('PNG photos: %1$s, %2$s', 'clearyvo-media-cleanup'), self::n($h['png_n']), self::sz($h['png_b']));
+        /* translators: %1$s: number, %2$s: size */
+        if ($h['big_n']) $parts[] = sprintf(__('larger than 2560 px: %1$s, %2$s', 'clearyvo-media-cleanup'), self::n($h['big_n']), self::sz($h['big_b']));
+        /* translators: %1$s: number, %2$s: size */
+        if ($h['other_n']) $parts[] = sprintf(__('other images over 300 KB: %1$s, %2$s', 'clearyvo-media-cleanup'), self::n($h['other_n']), self::sz($h['other_b']));
+        $out = '<div class="wpmc-heavy-sum" role="note"><p class="wpmc-heavy-main">'
+            /* translators: %1$s: number of images, %2$s: size */
+            . '<strong>' . esc_html(sprintf(_n('%1$s heavy image, %2$s in total.', '%1$s heavy images, %2$s in total.', $h['n'], 'clearyvo-media-cleanup'), self::n($h['n']), self::sz($h['b']))) . '</strong> '
+            /* translators: %s: size */
+            . ($save > 0 ? wp_kses(sprintf(__('Compressed and served as WebP they would take about %s less.', 'clearyvo-media-cleanup'), '<strong>' . esc_html(self::sz($save)) . '</strong>'), ['strong' => []]) : '')
+            . '</p>' . ($parts ? '<p class="cvf-detail">' . esc_html(implode(' · ', $parts)) . '</p>' : '')
+            . '<p class="cvf-detail">' . esc_html__('The saving is an estimate from the pixel size and format of each picture (a well-compressed photo needs about 0.12 byte per pixel, at most 2560 px).', 'clearyvo-media-cleanup');
+        $out .= '</p>';
+        if (!$pro) {
+            // 1.26.1: what to do, in steps that work without Pro.
+            $url = method_exists('WPSiteChecker_Family', 'shop_url') ? WPSiteChecker_Family::shop_url() : 'https://clearyvo.com/';
+            $out .= '<p class="wpmc-heavy-todo-title"><strong>' . esc_html__('How to make them lighter', 'clearyvo-media-cleanup') . '</strong></p><ul class="wpmc-heavy-todo">';
+            if ($h['big_n']) $out .= '<li>' . esc_html__('Larger than 2560 px: click "Scale down" in the row. WordPress\'s own image editor opens; enter 2560 as the width (or height) and click Scale. WordPress keeps the original, and the pages keep working.', 'clearyvo-media-cleanup') . '</li>';
+            if ($h['png_n']) $out .= '<li>' . esc_html__('PNG photos: save the picture as JPEG or WebP on your computer and upload it instead of the PNG. Photos in JPEG or WebP are usually 5–10 times smaller.', 'clearyvo-media-cleanup') . '</li>';
+            $out .= '<li>' . esc_html__('Convert to WebP: WebP is about a quarter to a third smaller than JPEG at the same quality, and every current browser shows it. Save new pictures as WebP before uploading them.', 'clearyvo-media-cleanup') . '</li>';
+            $out .= '<li>' . esc_html__('Compress the rest: an image compressor (on your computer or online) makes most photos 50–70% lighter without a visible difference. Then upload the lighter file.', 'clearyvo-media-cleanup') . ' <a href="' . esc_url($url) . '" target="_blank" rel="noopener">' . esc_html(sprintf(/* translators: %s: name of a Pro package */ __('%s does these on the server for all images at once, with backups and at the same address', 'clearyvo-media-cleanup'), WPMC_Edition::pro_product())) . '</a></li></ul>';
+        }
+        return $out . '</div>';
+    }
+
+    /**
+     * 1.26.1: Media Library items of the heavy list that nothing uses (rows 'att' listed under Unused in Library or
+     * Uploaded, not shown): att_id => 'unused'|'attached'.
+     */
+    private static function heavy_unused_map() {
+        global $wpdb;
+        static $map = null;
+        if ($map !== null) return $map;
+        $map = [];
+        foreach ($wpdb->get_results($wpdb->prepare("SELECT att_id, cat FROM %i WHERE role='att' AND decision='candidate' AND cat IN ('unused','attached')", WPMC_DB::t('files'))) as $r) $map[(int) $r->att_id] = (string) $r->cat;
+        return $map;
+    }
+
+    /**
+     * 1.26.5: above the "Not used" heavy list: the way to move them, through the lists that move whole Media Library
+     * items (the attached ones after the live-page check, which starts by itself).
+     */
+    private static function heavy_move_html() {
+        $c = self::heavy_unused_counts();
+        $n = ['unused' => (int) ($c['unused']['items'] ?? 0), 'attached' => (int) ($c['attached']['items'] ?? 0)];
+        if (!$n['unused'] && !$n['attached']) return '';
+        $b = [];
+        if ($n['attached']) $b[] = WPSiteChecker_UI::button_html(['label' => sprintf(/* translators: %s: number */ _n('Move these %s item to the quarantine', 'Move these %s items to the quarantine', $n['attached'], 'clearyvo-media-cleanup'), self::n($n['attached'])) . ' →', 'url' => self::url(['view' => 'attached', 'live_auto' => '1', 'heavy' => '1']), 'primary' => true]);
+        if ($n['unused']) $b[] = WPSiteChecker_UI::button_html(['label' => sprintf(/* translators: %s: number */ _n('%s more in Unused in Library', '%s more in Unused in Library', $n['unused'], 'clearyvo-media-cleanup'), self::n($n['unused'])) . ' →', 'url' => self::url(['view' => 'unused'])]);
+        return '<p class="wpmc-heavy-move">' . implode(' ', $b) . ' <span class="cvf-muted">' . esc_html__('Each item goes with all its files. The live pages are checked first; then all the images no page shows are selected, on every page of the list.', 'clearyvo-media-cleanup') . '</span></p>';
+    }
+
+    /** 1.26.6: Media Library items of one list (unused|attached) that have a heavy file: the same set the counts show. */
+    private static function heavy_item_ids($cat) {
+        global $wpdb;
+        $ids = array_keys(array_filter(self::heavy_unused_map(), function ($c) use ($cat) { return $c === $cat; }));
+        if (!$ids) return [];
+        $in = implode(',', array_map('intval', $ids));
+        return array_map('intval', (array) $wpdb->get_col($wpdb->prepare("SELECT DISTINCT att_id FROM %i WHERE att_id IN ($in) AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))", WPMC_DB::t('files'), self::HEAVY_BYTES, self::MAX_PX, '%' . $wpdb->esc_like('.png')))); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in is a list of integers.
+    }
+
+    /** 1.26.1: the Use filter of the heavy list: '' | used | unused. */
+    private static function heavy_use() {
+        return WPSiteChecker_UI::filter_value('use', ['used', 'unused']);
+    }
+
+    /** 1.26.1: SQL condition of the Use filter (integers only). */
+    private static function heavy_use_sql() {
+        $use = self::heavy_use();
+        $map = self::heavy_unused_map();
+        if ($use === '' || !$map) return $use === 'unused' ? ' AND 1=0' : '';
+        return ' AND att_id ' . ($use === 'unused' ? 'IN' : 'NOT IN') . ' (' . implode(',', array_map('intval', array_keys($map))) . ')';
+    }
+
+    /**
+     * 1.26.1 / 1.26.2: heavy images nothing uses, split by the list where they can go (items and files counted
+     * separately: one Media Library item has several files).
+     */
+    /** 1.26.5: heavy files nothing uses, per list: cat => items, files, bytes. */
+    private static function heavy_unused_counts() {
+        global $wpdb;
+        static $out = null;
+        if ($out !== null) return $out;
+        $out = [];
+        $map = self::heavy_unused_map();
+        if (!$map) return $out;
+        $lp = self::list_params('heavy');
+        foreach (['unused', 'attached'] as $cat) {
+            $ids = array_keys(array_filter($map, function ($c) use ($cat) { return $c === $cat; }));
+            if (!$ids) continue;
+            $in = implode(',', array_map('intval', $ids));
+            $r = $wpdb->get_row($wpdb->prepare("SELECT COUNT(*) n, COUNT(DISTINCT att_id) items, COALESCE(SUM(size),0) b FROM %i WHERE att_id IN ($in) AND ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected')))", WPMC_DB::t('files'), $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7])); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in is a list of integers.
+            if ($r && (int) $r->n) $out[$cat] = ['items' => (int) $r->items, 'n' => (int) $r->n, 'b' => (int) $r->b];
+        }
+        return $out;
+    }
+
+    /**
+     * 1.26.1 / 1.26.2: heavy images nothing uses, split by the list where they can go (items and files counted
+     * separately: one Media Library item has several files).
+     */
+    private static function heavy_unused_html() {
+        $c = self::heavy_unused_counts();
+        if (!$c) return '';
+        $out = [];
+        $tf = 0; $tb = 0;
+        foreach (['unused' => __('Unused in Library', 'clearyvo-media-cleanup'), 'attached' => __('Uploaded, not shown', 'clearyvo-media-cleanup')] as $cat => $label) {
+            if (empty($c[$cat])) continue;
+            $r = (object) $c[$cat];
+            $tf += $r->n; $tb += $r->b;
+            $why = $cat === 'unused' ? __('nothing on the site uses them', 'clearyvo-media-cleanup') : __('uploaded on a page that no longer shows them, e.g. uploaded twice', 'clearyvo-media-cleanup');
+            $out[] = '<li><a href="' . esc_url(self::url(['view' => $cat])) . '"><strong>' . esc_html($label) . '</strong></a>: ' . esc_html(sprintf(/* translators: %s: number */ _n('%s Media Library item', '%s Media Library items', $r->items, 'clearyvo-media-cleanup'), self::n($r->items)) . ' (' . sprintf(/* translators: %s: number */ _n('%s heavy file', '%s heavy files', $r->n, 'clearyvo-media-cleanup'), self::n($r->n)) . ', ' . self::sz($r->b) . '): ' . $why) . '</li>';
+        }
+        return '<div class="wpmc-heavy-sum wpmc-heavy-unused" role="note"><p><strong>' . esc_html(sprintf(/* translators: %1$s: number, %2$s: size */ _n('%1$s heavy file (%2$s) is not used on any page.', '%1$s heavy files (%2$s) are not used on any page.', $tf, 'clearyvo-media-cleanup'), self::n($tf), self::sz($tb))) . '</strong> '
+            . esc_html__('They do not slow the pages down; they only take space. Move them to the quarantine from these lists (each item goes with all its files):', 'clearyvo-media-cleanup') . '</p><ul class="wpmc-heavy-todo">' . implode('', $out) . '</ul></div>';
+    }
+
     private static function heavy_total() {
         global $wpdb;
         $lp = self::list_params('heavy');
@@ -470,6 +688,8 @@ final class WPMC_Admin {
             case 'similar':     return __('Not verified', 'clearyvo-media-cleanup');
             case 'protected':   return __('Left alone', 'clearyvo-media-cleanup');
             case 'quarantined': return __('In quarantine', 'clearyvo-media-cleanup');
+            case 'info':
+            case '':            return __('Nothing to do', 'clearyvo-media-cleanup');   // 1.26.0: shown in "All images"
         }
         return (string) $decision;
     }
@@ -506,7 +726,7 @@ final class WPMC_Admin {
             'Orphan size: not listed in the image metadata, no reference found' => __('Old resized copy that WordPress no longer uses.', 'clearyvo-media-cleanup'),
             'Full-size original kept by WordPress; the scaled copy stays' => __('Full-size original that visitors never get. The 2560 px copy stays and becomes the original.', 'clearyvo-media-cleanup'),
             'Unused Media Library item: no reference found' => __('Not found in content, featured images, galleries, widgets, menus, theme settings, options or page-builder data.', 'clearyvo-media-cleanup'),
-            'Attached to a post but not shown in it' => __('Attached to a post, but not found in its content, featured image or gallery, nor anywhere else on the site.', 'clearyvo-media-cleanup'),
+            'Attached to a post but not shown in it' => __('Uploaded on a page that does not show it (not in its content, featured image or gallery), and not used anywhere else on the site. Often a picture uploaded twice.', 'clearyvo-media-cleanup'),
         ];
         return $map[$reason] ?? $reason;
     }
@@ -535,6 +755,7 @@ final class WPMC_Admin {
         }
         if (self::pro_ready() || $view === 'speed') $items['speed'] = __('Optimisation', 'clearyvo-media-cleanup');
         if ($view === 'reports') $items['reports'] = __('Reports', 'clearyvo-media-cleanup');
+        if ($ran) $items['all'] = __('All images', 'clearyvo-media-cleanup');   // 1.26.0
         $items['quarantine'] = ['label' => __('Quarantine', 'clearyvo-media-cleanup'), 'count' => $qn ?: null];
         $items['settings'] = __('Settings', 'clearyvo-media-cleanup');
         return $items;
@@ -566,6 +787,7 @@ final class WPMC_Admin {
             case 'orphan':     self::view_orphans($last); break;
             case 'orig':       self::view_originals($last); break;
             case 'heavy':      self::view_heavy($last); break;
+            case 'all':        self::view_all($last); break;
             case 'unused':
             case 'attached':   self::view_unused($view, $last); break;
             case 'speed':      self::view_optimize(); break;
@@ -628,6 +850,7 @@ final class WPMC_Admin {
             $score = (int) round(100 * max(0, 1 - 2.5 * (int) $cand / max(5242880, (int) $last['total'][1])));
         }
         $hn = $h[0];
+        $hs = $last && $hn ? self::heavy_summary() : null;   // 1.26.0
         WPSiteChecker_UI::cards([
             ['label' => __('Score', 'clearyvo-media-cleanup'), 'value' => $score, 'tone' => 'score'],
             /* translators: %s: number of files */
@@ -636,11 +859,11 @@ final class WPMC_Admin {
                 ? sprintf(__('in %1$s files and %2$s unused Media Library items', 'clearyvo-media-cleanup'), self::n($freeN - $unused[0]), self::n($unused[0]))
                 /* translators: %s: number of files */
                 : sprintf(_n('in %s file', 'in %s files', $freeN, 'clearyvo-media-cleanup'), self::n($freeN))) : ''],
-            ['label' => __('Heavy and oversized images', 'clearyvo-media-cleanup'), 'value' => $last ? $hn : null, 'tone' => 'warning', 'url' => $last && $hn ? self::url(['view' => 'heavy']) : ''],
+            ['label' => __('Heavy and oversized images', 'clearyvo-media-cleanup'), 'value' => $last ? $hn : null, 'tone' => 'warning', 'url' => $last && $hn ? self::url(['view' => 'heavy']) : '', 'hint' => $hs ? sprintf(/* translators: %1$s: size, %2$s: size */ __('%1$s · about %2$s smaller compressed', 'clearyvo-media-cleanup'), self::sz($hs['b']), self::sz(max(0, $hs['b'] - $hs['after']))) : ''],
             /* translators: %s: date */
             ['label' => __('In quarantine', 'clearyvo-media-cleanup'), 'value' => $qn, 'tone' => 'notice', 'url' => $qn ? self::url(['view' => 'quarantine']) : '', 'hint' => $qn ? sprintf(__('%1$s · first deleted on %2$s', 'clearyvo-media-cleanup'), self::sz($q->s), mysql2date('M j, Y', get_date_from_gmt($q->e))) : ''],
             /* translators: %s: size */
-            ['label' => __('Image files scanned', 'clearyvo-media-cleanup'), 'value' => $last ? (int) $last['total'][0] : null, 'tone' => 'neutral', 'hint' => $last ? sprintf(__('%s in total', 'clearyvo-media-cleanup'), self::sz($last['total'][1])) : ''],
+            ['label' => __('Image files scanned', 'clearyvo-media-cleanup'), 'value' => $last ? (int) $last['total'][0] : null, 'tone' => 'neutral', 'url' => $last ? self::url(['view' => 'all']) : '', 'hint' => $last ? sprintf(/* translators: %s: size */ __('%s in total · see what they are', 'clearyvo-media-cleanup'), self::sz($last['total'][1])) : ''],   // 1.26.0: opens the breakdown
         ]);
         self::scan_bar($last);
         $auto = self::nav_arg('wpmc_scan');   // "Scan now" / "Resume the scan" of a list: start at once
@@ -779,6 +1002,12 @@ final class WPMC_Admin {
         $args = ['mode' => 'server', 'label' => __('Filter the list', 'clearyvo-media-cleanup'),
             'export_url' => $total ? WPSiteChecker_UI::export_url('wpmc_export', ['what' => $what, 's' => $q]) : ''];
         if ($searchable) $args['search'] = ['value' => $q, 'placeholder' => __('Search file names…', 'clearyvo-media-cleanup'), 'label' => __('Search file names', 'clearyvo-media-cleanup')];
+        if ($what === 'attached' && WPMC_Live::all()) {   // 1.26.3
+            $args['filters'] = [['name' => 'live', 'label' => __('Live pages', 'clearyvo-media-cleanup'), 'options' => ['' => __('All', 'clearyvo-media-cleanup'), 'absent' => __('Not on any live page', 'clearyvo-media-cleanup'), 'shown' => __('Shown on a live page', 'clearyvo-media-cleanup'), 'unchecked' => __('Not checked yet', 'clearyvo-media-cleanup')], 'value' => self::live_filter()]];
+        }
+        if ($what === 'heavy' && self::heavy_unused_map()) {   // 1.26.1
+            $args['filters'] = [['name' => 'use', 'label' => __('Use', 'clearyvo-media-cleanup'), 'options' => ['' => __('In use and not used', 'clearyvo-media-cleanup'), 'used' => __('In use', 'clearyvo-media-cleanup'), 'unused' => __('Not used', 'clearyvo-media-cleanup')], 'value' => self::heavy_use()]];
+        }
         WPSiteChecker_UI::filter_bar($args);
     }
 
@@ -795,7 +1024,7 @@ final class WPMC_Admin {
     private static function files_table($rows, $pick, $extra = null) {
         $pro = self::bulk();
         WPSiteChecker_UI::table_open(['class' => 'widefat striped wpmc-table wpmc-files', 'label' => __('Files', 'clearyvo-media-cleanup')]);
-        $h = '<thead><tr>' . ($pick ? '<td class="check-column"><span class="screen-reader-text">' . esc_html__('Select', 'clearyvo-media-cleanup') . '</span></td>' : '')
+        $h = '<thead><tr>' . ($pick ? self::check_head() : '')
             . self::preview_head()
             . '<th scope="col" class="column-file">' . esc_html($extra === 'orig' ? __('Original (moved)', 'clearyvo-media-cleanup') : __('File', 'clearyvo-media-cleanup')) . '</th>'
             . ($pro && $extra === 'orig' ? WPMC_Bulk::keep_head() : '')
@@ -807,11 +1036,18 @@ final class WPMC_Admin {
             $link = (int) $r->att_id > 0 ? get_edit_post_link((int) $r->att_id, 'raw') : '';
             if ($extra === 'heavy') {
                 $status = '';
+                $um = self::heavy_unused_map();   // 1.26.1: in use or not
+                $u  = $um[(int) $r->att_id] ?? '';
+                $status = $u === 'unused' ? WPSiteChecker_UI::status_badge_html(__('Not used', 'clearyvo-media-cleanup'), 'neutral')
+                    : ($u === 'attached' ? WPSiteChecker_UI::status_badge_html(__('Uploaded, not shown', 'clearyvo-media-cleanup'), 'neutral')
+                    : WPSiteChecker_UI::status_badge_html(__('In use', 'clearyvo-media-cleanup'), 'good'));
+                $status .= ' ';
                 foreach (self::heavy_why($r) as $w) $status .= WPSiteChecker_UI::status_badge_html($w, 'warning') . ' ';
                 /* translators: %d: number of places */
                 if ((int) $r->refs) $dims .= ' · ' . sprintf(_n('used in %d place', 'used in %d places', (int) $r->refs, 'clearyvo-media-cleanup'), (int) $r->refs);
             } else {
                 $status = self::status_html((string) $r->decision);
+                if ($extra === 'all') $dims = trim(self::role_one((string) $r->role) . ($dims !== '' ? ' · ' . $dims : '') . ((int) $r->refs ? ' · ' . sprintf(/* translators: %d: number of places */ _n('used in %d place', 'used in %d places', (int) $r->refs, 'clearyvo-media-cleanup'), (int) $r->refs) : ''));   // 1.26.0
             }
             $h .= '<tr>' . ($pick ? '<td class="check-column">' . ($r->decision === 'candidate' ? self::pick_box($r) : '') . '</td>' : '')
                 . ($pro && $extra === 'orig' ? WPMC_Bulk::orig_preview_cell($r) : self::preview_cell($r, in_array($extra, ['orig', 'heavy'], true)))
@@ -819,10 +1055,20 @@ final class WPMC_Admin {
                 . ($pro && $extra === 'orig' ? WPMC_Bulk::keep_cell($r) : '')
                 . '<td class="column-size cvf-nowrap">' . esc_html(self::sz($r->size)) . '</td>'
                 . '<td class="column-status">' . $status . '</td>'
-                . '<td class="column-actions">' . ($link && $extra !== 'orig' ? WPSiteChecker_UI::button_html(['label' => __('Open in the Media Library', 'clearyvo-media-cleanup'), 'url' => $link, 'small' => true, 'new_tab' => true]) : WPSiteChecker_UI::none_html(__('No action', 'clearyvo-media-cleanup'))) . '</td></tr>';
+                . '<td class="column-actions">' . self::scale_button($r, $extra) . ($link && $extra !== 'orig' ? WPSiteChecker_UI::button_html(['label' => __('Open in the Media Library', 'clearyvo-media-cleanup'), 'url' => $link, 'small' => true, 'new_tab' => true]) : WPSiteChecker_UI::none_html(__('No action', 'clearyvo-media-cleanup'))) . '</td></tr>';
         }
         WPSiteChecker_UI::html($h . '</tbody>');
         WPSiteChecker_UI::table_close();
+    }
+
+    /**
+     * 1.26.1: "Scale down" for a heavy original larger than 2560 px that WordPress can edit: opens WordPress's own
+     * image editor for that Media Library item (it keeps the original).
+     */
+    private static function scale_button($r, $extra) {
+        if ($extra !== 'heavy' || (int) $r->att_id <= 0 || isset(self::heavy_unused_map()[(int) $r->att_id]) || (string) $r->role !== 'original' || max((int) $r->w, (int) $r->h) <= 2560) return '';
+        if (!preg_match('/\.(jpe?g|png|webp)$/i', (string) $r->path) || !current_user_can('edit_post', (int) $r->att_id)) return '';
+        return WPSiteChecker_UI::button_html(['label' => __('Scale down', 'clearyvo-media-cleanup'), 'url' => admin_url('post.php?post=' . (int) $r->att_id . '&action=edit&image-editor'), 'small' => true, 'new_tab' => true]) . ' ';
     }
 
     private static function view_originals($last) {
@@ -841,10 +1087,10 @@ final class WPMC_Admin {
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
         $rows = $wpdb->get_results($wpdb->prepare("SELECT o.*, m.path AS main_path, m.size AS main_size, m.w AS mw, m.h AS mh FROM %i o LEFT JOIN %i m ON m.att_id=o.att_id AND m.role='original'
-            WHERE o.decision='candidate' AND o.cat='orig' AND o.path LIKE %s ORDER BY o.size DESC, o.id LIMIT %d OFFSET %d", $t, $t, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::pager($total, self::PER_PAGE, $page, 'orig');
+            WHERE o.decision='candidate' AND o.cat='orig' AND o.path LIKE %s ORDER BY o.size DESC, o.id LIMIT %d OFFSET %d", $t, $t, $like, self::per(), ($page - 1) * self::per()));
+        self::pager($total, self::per(), $page, 'orig');
         self::files_table($rows, true, 'orig');
-        self::pager($total, self::PER_PAGE, $page, 'orig');
+        self::pager($total, self::per(), $page, 'orig');
         self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
     }
 
@@ -900,6 +1146,7 @@ final class WPMC_Admin {
     /** Pagination of a list (the kit's, top then bottom). The wrapper class lets Clearyvo Pro send pending ticks before the page changes. */
     static function pager($total, $per, $page, $view) {
         $which = self::$pagers++ % 2 ? 'bottom' : 'top';
+        if ($which === 'top' && (int) $total > self::PER_CHOICES[0]) WPSiteChecker_UI::html(self::per_html());   // 1.26.0
         if ((int) ceil($total / max(1, $per)) < 2) return;
         // .wpmc-pager on the kit's <nav>: Clearyvo Pro listens to clicks on ".wpmc-pager a" (flushes pending ticks).
         WPSiteChecker_UI::pagination(['total' => (int) $total, 'per_page' => (int) $per, 'current' => (int) $page, 'which' => $which, 'class' => 'wpmc-pager']);
@@ -1022,10 +1269,10 @@ final class WPMC_Admin {
         if ($all) self::filters($cat, true, $all);
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE cat=%s AND decision IN ('candidate','similar','protected') AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $cat, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::pager($total, self::PER_PAGE, $page, $cat);
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE cat=%s AND decision IN ('candidate','similar','protected') AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $cat, $like, self::per(), ($page - 1) * self::per()));
+        self::pager($total, self::per(), $page, $cat);
         self::files_table($rows, $pick);
-        self::pager($total, self::PER_PAGE, $page, $cat);
+        self::pager($total, self::per(), $page, $cat);
         self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
     }
 
@@ -1044,16 +1291,16 @@ final class WPMC_Admin {
         if ($all) self::filters('orphan', !self::bulk(), $all);
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE decision='candidate' AND cat='orphan' AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::pager($total, self::PER_PAGE, $page, 'orphan');
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE decision='candidate' AND cat='orphan' AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $like, self::per(), ($page - 1) * self::per()));
+        self::pager($total, self::per(), $page, 'orphan');
         self::files_table($rows, true);
-        self::pager($total, self::PER_PAGE, $page, 'orphan');
+        self::pager($total, self::per(), $page, 'orphan');
         self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
     }
 
     // ---- unused Media Library items (1.24.0) -----------------------------------------------------------------
 
-    /** "Unused in Library" and its lower-confidence companion "Attached to a post, but not shown". */
+    /** "Unused in Library" and its lower-confidence companion "Uploaded to a page, but not shown on it". */
     private static function view_unused($cat, $last) {
         global $wpdb;
         $t = WPMC_DB::t('files');
@@ -1063,9 +1310,9 @@ final class WPMC_Admin {
         $bulk = self::bulk_cat($cat);
         WPSiteChecker_UI::heading($def['title']);
         self::explain($att
-            ? __('These Media Library images were uploaded to a post (they are "attached" to it), but the post does not show them, and nothing else on the site uses them. Some themes and plugins show every image attached to a post (an automatic gallery, a slider), which the scan cannot see. That is why this list is separate and nothing in it is ticked for you.', 'clearyvo-media-cleanup')
+            ? __('WordPress remembers on which post or page an image was uploaded (the "Uploaded to" column of the Media Library). These images were uploaded on a page that no longer shows them, and nothing else on the site uses them. The usual reasons: the same picture was uploaded twice (WordPress adds -1 to the name of the second file, e.g. IMG_7184-1.png), or the picture was taken out of the text later. Some themes and plugins show every image uploaded to a page (an automatic gallery, a slider), which the scan cannot see. That is why this list is separate and nothing in it is ticked for you.', 'clearyvo-media-cleanup')
             : __('Media Library images that nothing on the site uses: their ID and the names of all their files appear nowhere in content, featured images, galleries, widgets, menus, theme settings, options or page-builder data. Moving one takes the item out of the Media Library and puts all its files (the original and every size) in the quarantine. Its Media Library entry stays in the database, hidden, so a restore brings the item back exactly as it was.', 'clearyvo-media-cleanup'),
-            $att ? __('Open the post of each item and check whether its page shows the picture somewhere (a gallery or slider of the theme). Tick only those it does not show, then use the button in the bar.', 'clearyvo-media-cleanup')
+            $att ? __('Click "Check on the live pages": every page is opened as a visitor sees it, and each image is marked shown or not shown. Then list only the ones no page shows, tick them ("Select all on this page" helps) and use the button in the bar. Images a page shows stay locked.', 'clearyvo-media-cleanup')
                  : ($bulk ? __('All of them are ticked already. Untick any you want to keep, then use the button in the bar. Before the move each item is checked again against the live site, and you confirm.', 'clearyvo-media-cleanup')
                  /* translators: %d: days */
                  : sprintf(__('Look through the previews, tick the items you do not need, then use the button in the bar. Before the move each item is checked again against the live site, and you confirm. Items uploaded in the last %d days are never listed.', 'clearyvo-media-cleanup'), $s['unused_days'])));
@@ -1082,20 +1329,217 @@ final class WPMC_Admin {
                 : sprintf(/* translators: %s: number */ _n('%s more item is attached to a post but not shown in it (less certain)', '%s more items are attached to a post but not shown in them (less certain)', $on, 'clearyvo-media-cleanup'), self::n($on));
             WPSiteChecker_UI::html('<p class="wpmc-hint"><a href="' . esc_url(self::url(['view' => $other])) . '">' . esc_html($label) . ' &rarr;</a></p>');
         }
+        // 1.26.0: the attached list starts grouped by the post the images belong to; one post (or "one list") shows the images.
+        $parent = $att ? absint(self::nav_arg('post')) : 0;
+        if ($att) self::live_bar($parent);   // 1.26.3
+        if ($att && !$parent && self::nav_arg('flat') !== '1' && self::live_filter() === '') { self::attached_groups($last); return; }
+        if ($att) {
+            $back = '<a href="' . esc_url(self::url(['view' => 'attached'])) . '">&larr; ' . esc_html__('All posts', 'clearyvo-media-cleanup') . '</a>';
+            if ($parent) {
+                $pp = get_post($parent);
+                $pt = $pp ? get_the_title($pp) : ''; if ($pt === '') $pt = __('(no title)', 'clearyvo-media-cleanup');
+                $view = $pp && get_post_status($pp) === 'publish' ? (string) get_permalink($pp) : '';
+                WPSiteChecker_UI::html('<p class="wpmc-hint">' . $back . ' · <strong>' . esc_html(sprintf(/* translators: %s: post title */ __('Attached to: %s', 'clearyvo-media-cleanup'), $pt)) . '</strong>'
+                    . ($view !== '' ? ' · <a href="' . esc_url($view) . '" target="_blank" rel="noopener">' . esc_html__('View the page', 'clearyvo-media-cleanup') . ' &#8599;</a>' : '') . '</p>');
+            } else {
+                WPSiteChecker_UI::html('<p class="wpmc-hint">' . $back . '</p>');
+            }
+        }
         $search = $bulk ? '' : self::search();
         $like = '%' . $wpdb->esc_like($search) . '%';
-        $all = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE decision='candidate' AND cat=%s AND role='att'", $t, $cat));
-        $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE decision='candidate' AND cat=%s AND role='att' AND path LIKE %s", $t, $cat, $like));
+        $pw = $parent ? $parent : -1;   // -1: no post filter
+        $lf = $att ? self::live_sql() : '';   // 1.26.3: integers only
+        // 1.26.6: arriving from Heavy images: only the heavy ones, so the numbers match the button there.
+        if ($att && self::nav_arg('heavy') === '1') {
+            $hv = self::heavy_item_ids('attached');
+            $lf .= $hv ? ' AND att_id IN (' . implode(',', $hv) . ')' : ' AND 1=0';
+            $off = self::url(array_filter(['view' => 'attached', 'live' => self::live_filter(), 'post' => $parent ? (string) $parent : '']));
+            WPSiteChecker_UI::html('<p class="wpmc-hint"><strong>' . esc_html__('Only the heavy images (from Heavy images).', 'clearyvo-media-cleanup') . '</strong> <a href="' . esc_url($off) . '">' . esc_html__('Show every image of this list', 'clearyvo-media-cleanup') . ' &rarr;</a></p>');
+        }
+        $all = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE decision='candidate' AND cat=%s AND role='att' AND (%d<0 OR att_id IN (SELECT ID FROM %i WHERE post_parent=%d))", $t, $cat, $pw, $wpdb->posts, $pw));
+        $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE decision='candidate' AND cat=%s AND role='att' AND path LIKE %s AND (%d<0 OR att_id IN (SELECT ID FROM %i WHERE post_parent=%d))" . $lf, $t, $cat, $like, $pw, $wpdb->posts, $pw)); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- live_sql() is a list of integers.
         if ($all) self::toolbar($cat);
         if ($all) self::filters($cat, !$bulk, $all);
         self::where_looked($last);
+        if (self::list_empty($last, $total, $search !== '' || ($att && self::live_filter() !== ''))) return;
+        $page = max(1, absint(self::nav_arg('paged')));
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE decision='candidate' AND cat=%s AND role='att' AND path LIKE %s AND (%d<0 OR att_id IN (SELECT ID FROM %i WHERE post_parent=%d))" . $lf . " ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $cat, $like, $pw, $wpdb->posts, $pw, self::per(), ($page - 1) * self::per())); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- live_sql() is a list of integers.
+        // 1.26.6: no page shows them: the whole list (every page) is selected, not only the rows on this page.
+        if ($att && !$bulk && self::live_filter() === 'absent' && $total > count($rows) && self::blocked() === '') {
+            $agg = $wpdb->get_results($wpdb->prepare("SELECT id, size FROM %i WHERE decision='candidate' AND cat=%s AND role='att' AND path LIKE %s AND (%d<0 OR att_id IN (SELECT ID FROM %i WHERE post_parent=%d))" . $lf . " ORDER BY size DESC, id LIMIT 5000", $t, $cat, $like, $pw, $wpdb->posts, $pw)); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- live_sql() and the heavy filter are lists of integers.
+            $ids = []; $by = 0;
+            foreach ($agg as $a) { $ids[] = (int) $a->id; $by += (int) $a->size; }
+            WPSiteChecker_UI::html('<div id="wpmc-all" hidden data-ids="' . esc_attr(implode(',', $ids)) . '" data-bytes="' . (int) $by . '" data-n="' . count($ids) . '"></div>');
+        }
+        self::pager($total, self::per(), $page, $cat);
+        self::unused_table($rows);
+        self::pager($total, self::per(), $page, $cat);
+        if (!$att) self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
+    }
+
+
+    /**
+     * 1.26.0: "Uploaded to a page, but not shown on it", one row per post: its images, their size, a link to the page to see
+     * whether it shows them (a gallery or slider of the theme), and the button that lists them for ticking.
+     */
+    private static function attached_groups($last) {
+        global $wpdb;
+        $t = WPMC_DB::t('files');
+        self::where_looked($last);
+        $groups = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT p.post_parent) FROM %i f JOIN %i p ON p.ID=f.att_id WHERE f.decision='candidate' AND f.cat='attached' AND f.role='att'", $t, $wpdb->posts));
+        if (!$groups) { self::list_empty($last, 0, false); return; }
+        $page = max(1, absint(self::nav_arg('paged')));
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT p.post_parent pid, COUNT(*) c, COALESCE(SUM(f.size),0) s FROM %i f JOIN %i p ON p.ID=f.att_id WHERE f.decision='candidate' AND f.cat='attached' AND f.role='att' GROUP BY p.post_parent ORDER BY s DESC, pid LIMIT %d OFFSET %d", $t, $wpdb->posts, self::per(), ($page - 1) * self::per()));
+        WPSiteChecker_UI::html('<p class="wpmc-hint">' . esc_html__('Grouped by the post the images were uploaded to. Open the page: if it shows no gallery or slider with these pictures, list its images and move them in one go.', 'clearyvo-media-cleanup')
+            . ' <a href="' . esc_url(self::url(['view' => 'attached', 'flat' => '1'])) . '">' . esc_html__('Show as one list', 'clearyvo-media-cleanup') . '</a></p>');
+        self::pager($groups, self::per(), $page, 'attached');
+        WPSiteChecker_UI::table_open(['class' => 'widefat striped wpmc-table wpmc-groups-by-post', 'label' => __('Posts with attached images they do not show', 'clearyvo-media-cleanup')]);
+        $h = '<thead><tr><th scope="col" class="column-file">' . esc_html__('Post', 'clearyvo-media-cleanup') . '</th>'
+            . '<th scope="col" class="column-files cvf-num">' . esc_html__('Images', 'clearyvo-media-cleanup') . '</th>'
+            . '<th scope="col" class="column-size cvf-num">' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th>'
+            . '<th scope="col" class="column-actions">' . esc_html__('Actions', 'clearyvo-media-cleanup') . '</th></tr></thead><tbody>';
+        $ids = array_filter(array_map(function ($r) { return (int) $r->pid; }, $rows));
+        if ($ids) _prime_post_caches($ids, false, false);
+        foreach ($rows as $r) {
+            $pid = (int) $r->pid;
+            $pp = $pid ? get_post($pid) : null;
+            if ($pp) {
+                $title = get_the_title($pp); if ($title === '') $title = __('(no title)', 'clearyvo-media-cleanup');
+                $type = get_post_type_object($pp->post_type);
+                $st = get_post_status_object(get_post_status($pp));
+                $meta = trim(($type ? $type->labels->singular_name : $pp->post_type) . ' · ' . ($st ? $st->label : $pp->post_status));
+                $view = get_post_status($pp) === 'publish' ? (string) get_permalink($pp) : '';
+                $edit = (string) get_edit_post_link($pid, 'raw');
+                $name = '<strong>' . ($edit !== '' ? '<a href="' . esc_url($edit) . '" target="_blank">' . esc_html($title) . '</a>' : esc_html($title)) . '</strong><span class="cvf-detail">' . esc_html($meta) . '</span>';
+            } else {
+                $view = '';
+                $name = '<strong>' . esc_html__('A post that no longer exists', 'clearyvo-media-cleanup') . '</strong><span class="cvf-detail">' . esc_html__('The images stayed attached to a deleted post.', 'clearyvo-media-cleanup') . '</span>';
+            }
+            $btn = WPSiteChecker_UI::button_html(['label' => sprintf(/* translators: %s: number */ _n('List its %s image', 'List its %s images', (int) $r->c, 'clearyvo-media-cleanup'), self::n($r->c)), 'url' => self::url(['view' => 'attached', 'post' => (string) $pid]), 'small' => true]);
+            if ($view !== '') $btn .= ' ' . WPSiteChecker_UI::button_html(['label' => __('View the page', 'clearyvo-media-cleanup'), 'url' => $view, 'small' => true, 'new_tab' => true]);
+            $h .= '<tr><td class="column-file">' . $name . '</td><td class="column-files cvf-num">' . esc_html(self::n($r->c)) . '</td><td class="column-size cvf-num">' . esc_html(self::sz($r->s)) . '</td><td class="column-actions">' . $btn . '</td></tr>';
+        }
+        WPSiteChecker_UI::html($h . '</tbody>');
+        WPSiteChecker_UI::table_close();
+        self::pager($groups, self::per(), $page, 'attached');
+    }
+
+    /** 1.26.0: what one file of a role is, for a row of a file list. */
+    static function role_one($role) {
+        $m = ['original' => __('Media Library image', 'clearyvo-media-cleanup'), 'size' => __('Size made by WordPress', 'clearyvo-media-cleanup'),
+            'orig_image' => __('Full-size original', 'clearyvo-media-cleanup'), 'edit_backup' => __('Backup of an edited image', 'clearyvo-media-cleanup'),
+            'orphan_size' => __('Old resized version', 'clearyvo-media-cleanup'), 'converted' => __('WebP or AVIF copy', 'clearyvo-media-cleanup'),
+            'unregistered' => __('Not in the Media Library', 'clearyvo-media-cleanup'), 'plugin_dir' => __('In a plugin folder', 'clearyvo-media-cleanup'),
+            'backup_dir' => __('In a backup folder', 'clearyvo-media-cleanup')];
+        return $m[$role] ?? (string) $role;
+    }
+
+    /** 1.26.0: name and one-line explanation of a file role of the scan. */
+    static function role_label($role) {
+        switch ($role) {
+            case 'original':     return [__('Media Library images', 'clearyvo-media-cleanup'), __('The file of each Media Library item, the one WordPress shows (for a big upload its 2560 px "-scaled" copy).', 'clearyvo-media-cleanup')];
+            case 'size':         return [__('Sizes WordPress made', 'clearyvo-media-cleanup'), __('Thumbnails and the other smaller sizes WordPress makes from every upload.', 'clearyvo-media-cleanup')];
+            case 'orig_image':   return [__('Full-size originals', 'clearyvo-media-cleanup'), __('The untouched upload WordPress keeps next to its 2560 px copy.', 'clearyvo-media-cleanup')];
+            case 'edit_backup':  return [__('Backups of edited images', 'clearyvo-media-cleanup'), __('Kept by WordPress when an image is cropped or rotated in the Media Library.', 'clearyvo-media-cleanup')];
+            case 'orphan_size':  return [__('Old resized versions', 'clearyvo-media-cleanup'), __('Sizes WordPress no longer uses, usually left over from an earlier theme.', 'clearyvo-media-cleanup')];
+            case 'converted':    return [__('WebP and AVIF copies', 'clearyvo-media-cleanup'), __('Made next to the original by an image optimisation plugin.', 'clearyvo-media-cleanup')];
+            case 'unregistered': return [__('Not in the Media Library', 'clearyvo-media-cleanup'), __('Image files in the uploads folder that no Media Library item owns: copied by FTP, or made by a plugin or theme.', 'clearyvo-media-cleanup')];
+            case 'plugin_dir':   return [__('Plugin folders', 'clearyvo-media-cleanup'), __('Images a plugin keeps in its own folder under uploads (page builders, sliders, forms).', 'clearyvo-media-cleanup')];
+            case 'backup_dir':   return [__('Backup folders', 'clearyvo-media-cleanup'), __('Images inside backup folders under uploads.', 'clearyvo-media-cleanup')];
+        }
+        return [(string) $role, ''];
+    }
+
+    /** 1.26.0: the scanned files counted by kind, folder and format (cached until the next scan). */
+    private static function all_breakdown($last) {
+        global $wpdb;
+        $key = 'wpmc_all_' . (int) ($last['ts'] ?? 0);
+        $c = get_transient($key);
+        if (is_array($c)) return $c;
+        $kinds = []; $folders = []; $fmts = [];
+        $add = function (&$a, $k, $b) { if (!isset($a[$k])) $a[$k] = [0, 0]; $a[$k][0]++; $a[$k][1] += $b; };
+        $off = 0;
+        do {
+            $rows = $wpdb->get_results($wpdb->prepare("SELECT path, size, role FROM %i WHERE role<>'att' ORDER BY id LIMIT 5000 OFFSET %d", WPMC_DB::t('files'), $off));
+            foreach ((array) $rows as $r) {
+                $b = (int) $r->size; $p = (string) $r->path;
+                $add($kinds, (string) $r->role, $b);
+                $dir = explode('/', $p); array_pop($dir);
+                $add($folders, implode('/', array_slice($dir, 0, 2)), $b);
+                $e = strtolower(pathinfo($p, PATHINFO_EXTENSION)); if ($e === 'jpeg') $e = 'jpg';
+                $add($fmts, $e, $b);
+            }
+            $off += 5000;
+        } while (is_array($rows) && count($rows) === 5000);
+        $sort = function ($a) { uasort($a, function ($x, $y) { return $y[1] <=> $x[1]; }); return $a; };
+        $c = ['kinds' => $sort($kinds), 'folders' => $sort($folders), 'fmts' => $sort($fmts)];
+        set_transient($key, $c, DAY_IN_SECONDS);
+        return $c;
+    }
+
+    /** 1.26.0: one breakdown table; every row opens the files behind it. */
+    private static function breakdown_table($title, array $rows, $arg, $total, $limit = 0) {
+        WPSiteChecker_UI::heading($title);
+        WPSiteChecker_UI::table_open(['class' => 'widefat striped wpmc-table wpmc-breakdown', 'label' => $title]);
+        $col = $arg === 'kind' ? __('Kind', 'clearyvo-media-cleanup') : ($arg === 'folder' ? __('Folder', 'clearyvo-media-cleanup') : __('Format', 'clearyvo-media-cleanup'));
+        $h = '<thead><tr><th scope="col" class="column-file">' . esc_html($col) . '</th><th scope="col" class="column-files cvf-num">' . esc_html__('Files', 'clearyvo-media-cleanup') . '</th><th scope="col" class="column-size cvf-num">' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th><th scope="col" class="column-share">' . esc_html__('Share', 'clearyvo-media-cleanup') . '</th></tr></thead><tbody>';
+        $i = 0; $rest = [0, 0];
+        foreach ($rows as $k => $v) {
+            if ($limit && ++$i > $limit) { $rest[0] += $v[0]; $rest[1] += $v[1]; continue; }
+            $k = (string) $k;
+            if ($arg === 'kind') { list($name, $desc) = self::role_label($k); }
+            elseif ($arg === 'folder') { $name = $k === '' ? __('Top of the uploads folder', 'clearyvo-media-cleanup') : $k . '/'; $desc = ''; }
+            else { $name = $k === '' ? __('No extension', 'clearyvo-media-cleanup') : strtoupper($k); $desc = ''; }
+            $pct = $total ? round(100 * $v[1] / $total, 1) : 0;
+            $h .= '<tr><td class="column-file"><a href="' . esc_url(self::url(['view' => 'all', $arg => $k === '' ? '-' : $k])) . '"><strong>' . esc_html($name) . '</strong></a>' . ($desc !== '' ? '<span class="cvf-detail">' . esc_html($desc) . '</span>' : '') . '</td>'
+                . '<td class="column-files cvf-num">' . esc_html(self::n($v[0])) . '</td><td class="column-size cvf-num">' . esc_html(self::sz($v[1])) . '</td>'
+                . '<td class="column-share"><span class="wpmc-share"><span style="width:' . esc_attr((string) min(100, max(0.5, $pct))) . '%"></span></span> ' . esc_html(number_format_i18n($pct, 1)) . '%</td></tr>';
+        }
+        if ($rest[0]) $h .= '<tr><td class="column-file">' . esc_html(sprintf(/* translators: %d: number */ __('%d more folders', 'clearyvo-media-cleanup'), count($rows) - $limit)) . '</td><td class="column-files cvf-num">' . esc_html(self::n($rest[0])) . '</td><td class="column-size cvf-num">' . esc_html(self::sz($rest[1])) . '</td><td></td></tr>';
+        WPSiteChecker_UI::html($h . '</tbody>');
+        WPSiteChecker_UI::table_close();
+    }
+
+    /** 1.26.0: "All images": what the scanned files are, where they are and their format; a row opens its files. */
+    private static function view_all($last) {
+        global $wpdb;
+        $t = WPMC_DB::t('files');
+        WPSiteChecker_UI::heading(__('All image files', 'clearyvo-media-cleanup'));
+        self::explain(__('Every image file the scan found in the uploads folder, counted three ways: what kind of file it is, which folder it is in and its format. Click a row to see its files, with a preview and where each is used.', 'clearyvo-media-cleanup'),
+            __('Nothing to do here: this shows where the space goes. Files that can go are in the lists of the Overview, with the checks that make removing them safe.', 'clearyvo-media-cleanup'));
+        if (!$last) { self::not_run(); return; }
+        $kind = self::nav_arg('kind'); $fmt = self::nav_arg('fmt');
+        $folder = isset($_GET['folder']) ? trim(sanitize_text_field(wp_unslash($_GET['folder'])), '/') : '';   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only filter.
+        if ($kind === '' && $fmt === '' && $folder === '') {
+            $b = self::all_breakdown($last);
+            $total = (int) $last['total'][1];
+            WPSiteChecker_UI::html('<p class="wpmc-hint"><strong>' . esc_html(sprintf(/* translators: %1$s: number of files, %2$s: size */ __('%1$s image files, %2$s', 'clearyvo-media-cleanup'), self::n($last['total'][0]), self::sz($total))) . '</strong></p>');
+            self::breakdown_table(__('What they are', 'clearyvo-media-cleanup'), $b['kinds'], 'kind', $total);
+            self::breakdown_table(__('Where they are', 'clearyvo-media-cleanup'), $b['folders'], 'folder', $total, 20);
+            self::breakdown_table(__('Format', 'clearyvo-media-cleanup'), $b['fmts'], 'fmt', $total);
+            return;
+        }
+        // One kind, folder or format: its files, biggest first.
+        if ($kind !== '') { $label = self::role_label($kind)[0]; }
+        elseif ($folder !== '') { $label = $folder === '-' ? __('Top of the uploads folder', 'clearyvo-media-cleanup') : $folder . '/'; }
+        else { $label = $fmt === '-' ? __('No extension', 'clearyvo-media-cleanup') : strtoupper($fmt); }
+        WPSiteChecker_UI::html('<p class="wpmc-hint"><a href="' . esc_url(self::url(['view' => 'all'])) . '">&larr; ' . esc_html__('All images', 'clearyvo-media-cleanup') . '</a> · <strong>' . esc_html($label) . '</strong></p>');
+        $search = self::search();
+        $like = '%' . $wpdb->esc_like($search) . '%';
+        $fl = $folder === '-' ? '' : $wpdb->esc_like($folder) . '/%';
+        $f1 = $fmt === 'jpg' ? '%.jpg' : ($fmt !== '' && $fmt !== '-' ? '%.' . $wpdb->esc_like($fmt) : '');
+        $f2 = $fmt === 'jpg' ? '%.jpeg' : $f1;
+        // Folder '-' = the top of the uploads folder (a path without a slash); otherwise every path under the folder.
+        $args = [$t, $kind, $kind, $folder, $folder, $folder === '-' ? "\x01" : $fl, $fmt, $fmt, $f1 === '' ? '%' : $f1, $f2 === '' ? '%' : $f2, $like];
+        $where = "role<>'att' AND (%s='' OR role=%s) AND (%s='' OR (%s='-' AND path NOT LIKE '%%/%%') OR path LIKE %s) AND (%s='' OR %s='-' OR LOWER(path) LIKE %s OR LOWER(path) LIKE %s) AND path LIKE %s";
+        $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE " . $where, $args));   // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $where is a fixed string of placeholders.
+        WPSiteChecker_UI::filter_bar(['mode' => 'server', 'label' => __('Filter the list', 'clearyvo-media-cleanup'), 'search' => ['value' => $search, 'placeholder' => __('Search file names…', 'clearyvo-media-cleanup'), 'label' => __('Search file names', 'clearyvo-media-cleanup')]]);
         if (self::list_empty($last, $total, $search !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE decision='candidate' AND cat=%s AND role='att' AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $cat, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::pager($total, self::PER_PAGE, $page, $cat);
-        self::unused_table($rows);
-        self::pager($total, self::PER_PAGE, $page, $cat);
-        if (!$att) self::promo('lists');   // 1.24.2: after the list, so the selection bar with the move button comes first
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE " . $where . " ORDER BY size DESC, id LIMIT %d OFFSET %d", array_merge($args, [self::per(), ($page - 1) * self::per()])));   // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $where is a fixed string of placeholders.
+        self::pager($total, self::per(), $page, 'all');
+        self::files_table($rows, false, 'all');
+        self::pager($total, self::per(), $page, 'all');
     }
 
     /** Table of listed Media Library items: check, preview, item (title, path, files, upload date, post), size, reason, action. */
@@ -1108,7 +1552,7 @@ final class WPMC_Admin {
             foreach ($wpdb->get_results($wpdb->prepare("SELECT att_id, COUNT(*) c FROM %i WHERE role IN ('original','size','orig_image','edit_backup') AND att_id IN (" . implode(',', array_fill(0, count($ids), '%d')) . ') GROUP BY att_id', array_merge([WPMC_DB::t('files')], $ids))) as $x) $nfiles[(int) $x->att_id] = (int) $x->c;
         }
         WPSiteChecker_UI::table_open(['class' => 'widefat striped wpmc-table wpmc-files wpmc-unused', 'label' => __('Media Library items', 'clearyvo-media-cleanup')]);
-        $h = '<thead><tr><td class="check-column"><span class="screen-reader-text">' . esc_html__('Select', 'clearyvo-media-cleanup') . '</span></td>'
+        $h = '<thead><tr>' . self::check_head()
             . '<th scope="col" class="column-preview cvf-thumb-col">' . esc_html__('Preview', 'clearyvo-media-cleanup') . '</th>'
             . '<th scope="col" class="column-file">' . esc_html__('Media Library item', 'clearyvo-media-cleanup') . '</th>'
             . '<th scope="col" class="column-size cvf-nowrap">' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th>'
@@ -1130,11 +1574,19 @@ final class WPMC_Admin {
                 $parent = '<span class="cvf-detail">' . esc_html__('Attached to:', 'clearyvo-media-cleanup') . ' ' . ($pl !== '' ? '<a href="' . esc_url($pl) . '" target="_blank">' . esc_html($pt) . '</a>' : esc_html($pt)) . '</span>';
             }
             $link = $p ? (string) get_edit_post_link($id, 'raw') : '';
-            $h .= '<tr><td class="check-column">' . ($r->decision === 'candidate' ? self::pick_box($r) : '') . '</td>'
+            $ls = ($r->cat ?? '') === 'attached' && class_exists('WPMC_Live', false) ? (WPMC_Live::all()[$id] ?? null) : null;   // 1.26.3
+            $box = $r->decision === 'candidate' ? self::pick_box($r) : '';
+            if ($ls && ($ls['s'] ?? '') === 'shown') $box = '';
+            // 1.26.5: checked twice (no reference in the database, not on any live page): ticked from the start, on this page.
+            if ($ls && ($ls['s'] ?? '') === 'absent' && $box !== '' && !self::bulk() && strpos($box, ' disabled') === false) $box = preg_replace('/^<input /', '<input checked ', $box);
+            $live = !$ls ? '' : (($ls['s'] ?? '') === 'shown'
+                ? '<span class="cvf-detail">' . WPSiteChecker_UI::status_badge_html(__('Shown on a live page', 'clearyvo-media-cleanup'), 'good') . ' <a href="' . esc_url((string) $ls['u']) . '" target="_blank" rel="noopener">' . esc_html__('see it', 'clearyvo-media-cleanup') . ' &#8599;</a> ' . esc_html__('– keep it', 'clearyvo-media-cleanup') . '</span>'
+                : '<span class="cvf-detail">' . WPSiteChecker_UI::status_badge_html(__('Not on any live page', 'clearyvo-media-cleanup'), 'neutral') . '</span>');
+            $h .= '<tr><td class="check-column">' . $box . '</td>'
                 . '<td class="column-preview cvf-thumb-col">' . self::preview_html((string) $r->path, $id, true) . '</td>'
                 . '<td class="column-file">' . ($title !== '' ? '<strong>' . esc_html($title) . '</strong>' : '') . '<code>' . esc_html($r->path) . '</code><span class="cvf-detail">' . esc_html(implode(' · ', $bits)) . '</span>' . $parent . '</td>'
                 . '<td class="column-size cvf-nowrap">' . esc_html(self::sz($r->size)) . '</td>'
-                . '<td class="column-reason">' . esc_html(self::reason_text((string) $r->reason)) . '</td>'
+                . '<td class="column-reason">' . esc_html(self::reason_text((string) $r->reason)) . $live . '</td>'
                 . '<td class="column-actions">' . ($link !== '' ? WPSiteChecker_UI::button_html(['label' => __('Open in the Media Library', 'clearyvo-media-cleanup'), 'url' => $link, 'small' => true, 'new_tab' => true]) : WPSiteChecker_UI::none_html(__('No action', 'clearyvo-media-cleanup'))) . '</td></tr>';
         }
         WPSiteChecker_UI::html($h . '</tbody>');
@@ -1200,31 +1652,26 @@ final class WPMC_Admin {
         $t = WPMC_DB::t('files');
         WPSiteChecker_UI::heading(__('Heavy and oversized images', 'clearyvo-media-cleanup'));
         $pro = WPMC_Edition::has('compress') && class_exists('WPMC_Optimize', false);
-        self::explain(__('Images the site serves that are heavier than 300 KB, larger than 2560 px on their longest side (more than any screen shows), or PNG files above 500 KB, which are usually photos saved in the wrong format. They slow pages down, mostly on mobile.', 'clearyvo-media-cleanup'),
+        // 1.26.1: say first that these are in use, so nobody looks for a delete button.
+        self::explain(__('Images heavier than 300 KB, larger than 2560 px on their longest side (more than any screen shows), or PNG files above 500 KB, which are usually photos saved in the wrong format. Each row says whether the image is in use. Images in use slow your pages down, mostly on mobile: they are not offered for deletion (that would leave empty spaces on the pages), make them lighter instead. Images not used anywhere do not slow anything down, they only take space: delete them under "Unused in Library".', 'clearyvo-media-cleanup'),
             $pro ? __('Compress them and make WebP/AVIF copies in the Optimisation view. For pictures that are far too large, upload a smaller version.', 'clearyvo-media-cleanup')
-                 : sprintf(/* translators: %s: name of a Pro package */ __('Upload a smaller version (JPEG or WebP, at most 2560 px), or compress the file before uploading. %s does this on the server: compression with backups, and WebP/AVIF copies at the same address.', 'clearyvo-media-cleanup'), WPMC_Edition::pro_products()));
+                 : __('For images in use, follow "How to make them lighter" below the totals. Images not used anywhere: move them to the quarantine under "Unused in Library".', 'clearyvo-media-cleanup'));   // 1.26.1
         if (!$last) { self::not_run(); return; }
         $search = self::search();
         $like = '%' . $wpdb->esc_like($search) . '%';
         $lp = self::list_params('heavy');
         $all = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected')))", $t, $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7]));
-        $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected'))) AND path LIKE %s", $t, $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7], $like));
-        if ($all && !$pro) {
-            // 1.24.2: this list has no checkboxes in the free plugin, on purpose: say so where the selection bar would be.
-            $prod = WPMC_Edition::pro_product();
-            $line = $prod === 'Media Cleanup Pro' ? __('Information only: compressing and converting these images is part of Media Cleanup Pro (also included in Clearyvo Pro).', 'clearyvo-media-cleanup')
-                /* translators: %s: name of a Pro package */
-                : sprintf(__('Information only: compressing and converting these images is part of %s.', 'clearyvo-media-cleanup'), $prod);
-            WPSiteChecker_UI::html('<p class="wpmc-info-only">' . esc_html($line) . '</p>');
-        }
+        $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected'))) AND path LIKE %s" . self::heavy_use_sql(), $t, $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7], $like)); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- heavy_use_sql() is a list of integers.
+        if ($all) WPSiteChecker_UI::html(self::heavy_summary_html($pro));   // 1.26.0: numbers instead of the Pro box
+        if ($all) WPSiteChecker_UI::html(self::heavy_unused_html());   // 1.26.1
+        if ($all && self::heavy_use() === 'unused') WPSiteChecker_UI::html(self::heavy_move_html());   // 1.26.5
         if ($all) self::filters('heavy', true, $all);
-        if (self::list_empty($last, $total, $search !== '')) return;
+        if (self::list_empty($last, $total, $search !== '' || self::heavy_use() !== '')) return;
         $page = max(1, absint(self::nav_arg('paged')));
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected'))) AND path LIKE %s ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7], $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
-        self::promo('heavy');
-        self::pager($total, self::PER_PAGE, $page, 'heavy');
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE ((%s='heavy' AND (role IN ('original','size') OR refs>0) AND role NOT IN ('plugin_dir','converted','backup_dir','orig_image') AND (size>%d OR GREATEST(w,h)>%d OR (LOWER(path) LIKE %s AND size>512000))) OR (%s='cand' AND decision='candidate' AND cat=%s) OR (%s='group' AND cat=%s AND decision IN ('candidate','similar','protected'))) AND path LIKE %s" . self::heavy_use_sql() . " ORDER BY size DESC, id LIMIT %d OFFSET %d", $t, $lp[0], $lp[1], $lp[2], $lp[3], $lp[4], $lp[5], $lp[6], $lp[7], $like, self::per(), ($page - 1) * self::per()));
+        self::pager($total, self::per(), $page, 'heavy');
         self::files_table($rows, false, 'heavy');
-        self::pager($total, self::PER_PAGE, $page, 'heavy');
+        self::pager($total, self::per(), $page, 'heavy');
     }
 
     /** Optimisation (Clearyvo Pro). Without it: what the view would offer. */
@@ -1278,9 +1725,9 @@ final class WPMC_Admin {
             'export_url' => WPSiteChecker_UI::export_url('wpmc_export', ['what' => 'quarantine', 's' => $search])]);
         if (!$total) { WPSiteChecker_UI::empty_filtered(WPSiteChecker_UI::clear_filters_url(['s'])); return; }
         $page = max(1, absint(self::nav_arg('paged')));
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status IN ('quarantined','q_att') AND rel_path LIKE %s ORDER BY created DESC, id DESC LIMIT %d OFFSET %d", $qt, $like, self::PER_PAGE, ($page - 1) * self::PER_PAGE));
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status IN ('quarantined','q_att') AND rel_path LIKE %s ORDER BY created DESC, id DESC LIMIT %d OFFSET %d", $qt, $like, self::per(), ($page - 1) * self::per()));
         $hits = WPMC_Unused::open_hits();
-        self::pager($total, self::PER_PAGE, $page, 'quarantine');
+        self::pager($total, self::per(), $page, 'quarantine');
         WPSiteChecker_UI::table_open(['class' => 'widefat striped wpmc-table wpmc-files', 'label' => __('Files in the quarantine', 'clearyvo-media-cleanup')]);
         // The moved files sit in the protected quarantine folder (not reachable from the web, on purpose): the preview
         // shows the copy that stayed (its Media Library thumbnail when it has one), or "–" when no copy stayed.
@@ -1289,7 +1736,7 @@ final class WPMC_Admin {
         if ($paths) {
             foreach ($wpdb->get_results($wpdb->prepare('SELECT path, MAX(att_id) att_id FROM %i WHERE path IN (' . implode(',', array_fill(0, count($paths), '%s')) . ') GROUP BY path', array_merge([WPMC_DB::t('files')], $paths))) as $k) $kept[(string) $k->path] = (int) $k->att_id;
         }
-        $h = '<thead><tr><td class="check-column"><span class="screen-reader-text">' . esc_html__('Select', 'clearyvo-media-cleanup') . '</span></td>' . '<th scope="col" class="column-preview cvf-thumb-col">' . esc_html__('Kept copy', 'clearyvo-media-cleanup') . '</th><th scope="col" class="column-file">' . esc_html__('File (original place)', 'clearyvo-media-cleanup') . '</th><th scope="col" class="column-size cvf-nowrap">' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th><th scope="col">' . esc_html__('Why it was removed', 'clearyvo-media-cleanup') . '</th><th scope="col" class="cvf-nowrap">' . esc_html__('Moved', 'clearyvo-media-cleanup') . '</th><th scope="col" class="cvf-nowrap">' . esc_html__('Deleted for good', 'clearyvo-media-cleanup') . '</th></tr></thead><tbody>';
+        $h = '<thead><tr>' . self::check_head() . '<th scope="col" class="column-preview cvf-thumb-col">' . esc_html__('Kept copy', 'clearyvo-media-cleanup') . '</th><th scope="col" class="column-file">' . esc_html__('File (original place)', 'clearyvo-media-cleanup') . '</th><th scope="col" class="column-size cvf-nowrap">' . esc_html__('Size', 'clearyvo-media-cleanup') . '</th><th scope="col">' . esc_html__('Why it was removed', 'clearyvo-media-cleanup') . '</th><th scope="col" class="cvf-nowrap">' . esc_html__('Moved', 'clearyvo-media-cleanup') . '</th><th scope="col" class="cvf-nowrap">' . esc_html__('Deleted for good', 'clearyvo-media-cleanup') . '</th></tr></thead><tbody>';
         foreach ($rows as $r) {
             $item = $r->status === 'q_att';   // a whole Media Library item (1.24.0)
             $detail = $r->keeper_path ? '<span class="cvf-detail">' . esc_html__('kept copy:', 'clearyvo-media-cleanup') . ' ' . esc_html($r->keeper_path) . '</span>' : '';
@@ -1307,7 +1754,7 @@ final class WPMC_Admin {
         }
         WPSiteChecker_UI::html($h . '</tbody>');
         WPSiteChecker_UI::table_close();
-        self::pager($total, self::PER_PAGE, $page, 'quarantine');
+        self::pager($total, self::per(), $page, 'quarantine');
     }
 
     private static function days_left($expires_gmt) {

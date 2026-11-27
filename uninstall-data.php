@@ -99,7 +99,7 @@ foreach (['files', 'edges', 'scanfiles', 'refs', 'webp'] as $wpmc_t) $wpdb->quer
 if (!$wpmc_dir || !is_dir($wpmc_dir)) foreach (['quarantine', 'opt'] as $wpmc_t) $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', $wpdb->prefix . 'wpmc_' . $wpmc_t));
 
 
-foreach (['wpmc_job', 'wpmc_last', 'wpmc_last_audit', 'wpmc_settings', 'wpmc_db_ver', 'wpmc_webp', 'wpmc_picks', 'wpmc_opt_settings', 'wpmc_opt_queue', 'wpmc_opt_runs', 'wpmc_q_index', 'wpmc_q_hits'] as $wpmc_o) delete_option($wpmc_o);
+foreach (['wpmc_job', 'wpmc_last', 'wpmc_last_audit', 'wpmc_settings', 'wpmc_db_ver', 'wpmc_webp', 'wpmc_picks', 'wpmc_opt_settings', 'wpmc_opt_queue', 'wpmc_opt_runs', 'wpmc_q_index', 'wpmc_q_hits', 'wpmc_live_seen'] as $wpmc_o) delete_option($wpmc_o);
 delete_transient('wpmc_lock');
 delete_transient('wpmc_qlock');
 delete_transient('wpmc_webp_lock');

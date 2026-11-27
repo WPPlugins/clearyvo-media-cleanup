@@ -34,18 +34,20 @@ if (!defined('ABSPATH')) exit;
  */
 final class WPSiteChecker_Family {
     const SLUG = 'wpsitechecker';
-    const VERSION = '3.7.3';
+    const VERSION = '3.8.8';
     const SITE = 'https://wp-sitechecker.com/';
     const LEGACY_SLUG = 'wp-sitechecker';   // menu slug of Site Toolkit 0.1–0.6 and of the first separate checkers
 
     static function init() {
-        foreach (['copies', 'lock', 'menu', 'health', 'ui', 'review', 'hub', 'merged'] as $f) require_once __DIR__ . '/class-family-' . $f . '.php';
+        foreach (['copies', 'lock', 'menu', 'health', 'ui', 'review', 'hub', 'merged', 'abilities', 'assistant'] as $f) require_once __DIR__ . '/class-family-' . $f . '.php';
         WPSiteChecker_UI::maybe_alias();   // family 3.1: Clearyvo_UI for ported Core-style code, only when it clashes with nothing
         // English only: the newest copy's domain list (the loader's function is defined by whichever copy came first).
         remove_filter('override_load_textdomain', 'wpsitechecker_english_only', 10);
         add_filter('override_load_textdomain', [__CLASS__, 'english_only'], 10, 2);
         WPSiteChecker_Family_Menu::init();
         WPSiteChecker_Family_Review::init();   // family 3.4.4: the WordPress.org review request (one checker at a time)
+        WPSiteChecker_Family_Abilities::init();   // family 3.8.0: AI assistants (Abilities API, MCP) and the activity log
+        WPSiteChecker_Family_Assistant::init();   // family 3.8.1: Ask Clearyvo
         WPSiteChecker_Family_Merged::init();   // family 3.6.4: "Your Clearyvo plugins are now together under Clearyvo Hub" (once)
         add_action('admin_notices', [__CLASS__, 'outdated_notice']);
         add_action('network_admin_notices', [__CLASS__, 'outdated_notice']);
@@ -462,10 +464,10 @@ final class WPSiteChecker_Family {
         if ($a !== null) return $a;
         $common = ['class' => true, 'id' => true, 'style' => true, 'title' => true, 'role' => true, 'hidden' => true, 'aria-label' => true, 'aria-hidden' => true, 'aria-expanded' => true, 'aria-controls' => true, 'data-*' => true, 'tabindex' => true];
         $field = $common + ['name' => true, 'value' => true, 'type' => true, 'checked' => true, 'selected' => true, 'disabled' => true, 'readonly' => true, 'required' => true, 'form' => true, 'min' => true, 'max' => true, 'step' => true, 'size' => true, 'maxlength' => true, 'placeholder' => true, 'autocomplete' => true, 'multiple' => true, 'rows' => true, 'cols' => true, 'formaction' => true];
-        $svg = $common + ['xmlns' => true, 'viewbox' => true, 'width' => true, 'height' => true, 'fill' => true, 'stroke' => true, 'stroke-width' => true, 'stroke-linecap' => true, 'stroke-linejoin' => true, 'stroke-dasharray' => true, 'stroke-dashoffset' => true, 'opacity' => true, 'fill-opacity' => true, 'transform' => true, 'd' => true, 'cx' => true, 'cy' => true, 'r' => true, 'rx' => true, 'ry' => true, 'x' => true, 'y' => true, 'x1' => true, 'y1' => true, 'x2' => true, 'y2' => true, 'offset' => true, 'stop-color' => true, 'stop-opacity' => true, 'gradientunits' => true, 'gradienttransform' => true, 'text-anchor' => true, 'font-size' => true, 'font-weight' => true, 'font-family' => true, 'dominant-baseline' => true, 'points' => true, 'preserveaspectratio' => true, 'focusable' => true];
+        $svg = $common + ['xmlns' => true, 'viewbox' => true, 'width' => true, 'height' => true, 'fill' => true, 'stroke' => true, 'stroke-width' => true, 'stroke-linecap' => true, 'stroke-linejoin' => true, 'stroke-dasharray' => true, 'stroke-dashoffset' => true, 'opacity' => true, 'fill-opacity' => true, 'transform' => true, 'd' => true, 'cx' => true, 'cy' => true, 'r' => true, 'rx' => true, 'ry' => true, 'x' => true, 'y' => true, 'x1' => true, 'y1' => true, 'x2' => true, 'y2' => true, 'offset' => true, 'stop-color' => true, 'stop-opacity' => true, 'gradientunits' => true, 'gradienttransform' => true, 'text-anchor' => true, 'font-size' => true, 'font-weight' => true, 'font-family' => true, 'dominant-baseline' => true, 'points' => true, 'preserveaspectratio' => true, 'focusable' => true, 'filter' => true, 'in' => true, 'in2' => true, 'result' => true, 'stddeviation' => true, 'mode' => true, 'filterunits' => true];
         $a = wp_kses_allowed_html('post');
         foreach (['form' => $common + ['action' => true, 'method' => true, 'enctype' => true, 'target' => true], 'input' => $field, 'select' => $field, 'option' => $field, 'optgroup' => $field + ['label' => true], 'textarea' => $field, 'button' => $field, 'label' => $common + ['for' => true], 'progress' => $common + ['value' => true, 'max' => true], 'details' => $common + ['open' => true], 'summary' => $common] as $t => $at) $a[$t] = $at + ($a[$t] ?? []);
-        foreach (['svg', 'g', 'path', 'circle', 'rect', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'defs', 'lineargradient', 'radialgradient', 'stop', 'title', 'use'] as $t) $a[$t] = $svg + ($a[$t] ?? []);
+        foreach (['svg', 'g', 'path', 'circle', 'rect', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'defs', 'lineargradient', 'radialgradient', 'stop', 'title', 'use', 'filter', 'fegaussianblur', 'femerge', 'femergenode', 'feblend', 'feoffset'] as $t) $a[$t] = $svg + ($a[$t] ?? []);
         foreach ($a as $t => $at) if (is_array($at)) $a[$t] += ['style' => true, 'data-*' => true];
         return $a;
     }
@@ -744,7 +746,7 @@ final class WPSiteChecker_Family {
      * Checkers whose Pro add-on Clearyvo Pro includes (family 3.6.3, owner decision 2026-11-07: Clearyvo Pro 2.1.0+
      * includes Media Cleanup Pro and Clearyvo SEO Pro; Clearyvo Store Pro is not included).
      */
-    static function pro_included($id) { return in_array((string) $id, ['mediachecker', 'seochecker', 'backupchecker', 'loadmanager', 'linkchecker', 'indexing'], true); }
+    static function pro_included($id) { return in_array((string) $id, ['mediachecker', 'seochecker', 'linkchecker', 'indexing'], true); }
 
     /**
      * The Pro package of a checker that is also sold on its own (id => name). Family 3.7.0 (owner decision 2026-11-10):
@@ -753,7 +755,7 @@ final class WPSiteChecker_Family {
      */
     static function pro_solo($id) {
         $m = ['mediachecker' => 'Media Cleanup Pro', 'seochecker' => 'Clearyvo SEO Pro', 'storespeed' => 'Clearyvo Store Pro',
-            'backupchecker' => 'Clearyvo Site Backup Pro', 'loadmanager' => 'Clearyvo Load Manager Pro', 'linkchecker' => 'Clearyvo Broken Links Pro', 'indexing' => 'Clearyvo SEO Pro'];
+            'loadmanager' => 'Clearyvo Site Speed Pro', 'pagecache' => 'Clearyvo Site Speed Pro', 'objectcache' => 'Clearyvo Site Speed Pro', 'speedchecker' => 'Clearyvo Site Speed Pro', 'linkchecker' => 'Clearyvo Broken Links Pro', 'indexing' => 'Clearyvo SEO Pro', 'spell' => 'Clearyvo Spell Checker Pro'];
         return $m[$id] ?? '';
     }
 
@@ -929,71 +931,80 @@ final class WPSiteChecker_Family {
             'mediachecker'   => ['group' => 'media', 'order' => 10, 'color' => '#1FB394', 'name' => 'Media Cleanup', 'plugin' => 'Clearyvo Media Cleanup', 'page' => 'wp-mediachecker', 'folder' => 'clearyvo-media-cleanup', 'alt' => ['mediachecker', 'wp-mediachecker'], 'module' => 'media',
                 'desc' => 'Duplicate, unused and oversized images: find them, see the space they take and move them to a restorable quarantine.',
                 'pro'  => ['Picture families: every copy of a picture grouped together', 'KEEP suggestion with its reason', 'Everything proposed ticked at once, bulk removal', 'WebP and AVIF copies served at the same address', 'JPEG/PNG compression with verified backups', 'Automatic optimisation of new uploads and of the library in the background', 'Optimisation reports with CSV export']],
-            'pdfchecker'     => ['group' => 'media', 'order' => 11, 'color' => '#1FB394', 'name' => 'PDF Cleanup', 'plugin' => 'Clearyvo PDF Cleanup', 'page' => 'wp-pdfchecker', 'folder' => 'clearyvo-pdf-cleanup', 'alt' => ['pdfchecker', 'wp-pdfchecker', 'wp-pdfchecker-free'], 'module' => 'pdf',
+            'pdfchecker'     => ['group' => 'media', 'order' => 11, 'color' => '#1FB394', 'name' => 'PDF Cleanup', 'plugin' => 'Clearyvo Media Cleanup', 'page' => 'wp-pdfchecker', 'folder' => 'clearyvo-media-cleanup', 'carrier' => 'clearyvo-media-cleanup', 'alt' => ['clearyvo-pdf-cleanup', 'pdfchecker', 'wp-pdfchecker', 'wp-pdfchecker-free'], 'module' => 'pdf',
                 'desc' => 'Every PDF: where it is used, exact duplicates, files nobody links to, and a cleanup that can be undone for 30 days.'],
-            'video'          => ['group' => 'media', 'order' => 12, 'color' => '#1FB394', 'name' => 'Video & Embed Checker', 'plugin' => 'Clearyvo Video & Embed Checker', 'page' => 'sitechecker-video', 'folder' => 'clearyvo-video-embed-checker', 'module' => 'video', 'merged' => ['clearyvo-embed-checker'], 'legacy_pages' => ['clearyvo-embed-checker'],
+            'video'          => ['group' => 'media', 'order' => 12, 'color' => '#1FB394', 'name' => 'Video & Embed Checker', 'plugin' => 'Clearyvo Lite Video Embeds', 'page' => 'sitechecker-video', 'folder' => 'clearyvo-lite-video-embeds', 'alt' => ['clearyvo-video-embed-checker'], 'carrier' => 'clearyvo-lite-video-embeds', 'module' => 'video', 'merged' => ['clearyvo-embed-checker'], 'legacy_pages' => ['clearyvo-embed-checker'],
                 'desc' => 'Videos and embeds that no longer work: deleted, private or blocked YouTube, Vimeo, TikTok, X, Spotify and map embeds, self-hosted videos that do not play, and pages slowed down by many players.',
-                'pro'  => ['Weekly email summary of broken and private embeds']],
+                // Family 3.7.7: the weekly email summary is free.
+            ],
             // Speed
-            'speedchecker'   => ['group' => 'speed', 'order' => 20, 'color' => '#3F74F2', 'name' => 'Speed Audit', 'plugin' => 'Clearyvo Speed Audit', 'page' => 'wp-speedchecker', 'folder' => 'clearyvo-speed-audit', 'alt' => ['speedchecker', 'wp-speedchecker'], 'module' => 'speed',
-                'desc' => 'Slow pages, the plugins that slow them down, and Core Web Vitals.'],
-            'fonts'          => ['group' => 'speed', 'order' => 21, 'color' => '#3F74F2', 'name' => 'Font Checker', 'page' => 'sitechecker-fonts', 'plugin' => 'Clearyvo Font Checker', 'folder' => 'clearyvo-font-checker', 'module' => 'fonts',
+            'speedchecker'   => ['group' => 'speed', 'order' => 20, 'color' => '#3F74F2', 'name' => 'Speed Audit', 'plugin' => 'Clearyvo Site Speed', 'page' => 'wp-speedchecker', 'folder' => 'clearyvo-site-speed', 'carrier' => 'clearyvo-site-speed', 'alt' => ['clearyvo-speed-audit', 'speedchecker', 'wp-speedchecker'], 'module' => 'speed',
+                'desc' => 'Slow pages, the plugins that slow them down, and Core Web Vitals.',
+                'pro'  => ['Scheduled scans every day or every week', 'An email when the speed score drops or pages build slower, often after an update']],
+            'fonts'          => ['group' => 'speed', 'order' => 21, 'color' => '#3F74F2', 'name' => 'Font Checker', 'page' => 'sitechecker-fonts', 'plugin' => 'Clearyvo Site Speed', 'folder' => 'clearyvo-site-speed', 'alt' => ['clearyvo-font-checker'], 'carrier' => 'clearyvo-site-speed', 'module' => 'fonts',
                 'desc' => 'Fonts the pages download: how many, how heavy, formats, font-display and preload.'],
-            'admin'          => ['group' => 'speed', 'order' => 22, 'color' => '#3F74F2', 'name' => 'Admin Speed', 'plugin' => 'Clearyvo Admin Speed', 'page' => 'sitechecker-admin', 'folder' => 'clearyvo-admin-speed', 'module' => 'admin',
+            'admin'          => ['group' => 'speed', 'order' => 22, 'color' => '#3F74F2', 'name' => 'Admin Speed', 'plugin' => 'Clearyvo Site Speed', 'page' => 'sitechecker-admin', 'folder' => 'clearyvo-site-speed', 'alt' => ['clearyvo-admin-speed'], 'carrier' => 'clearyvo-site-speed', 'module' => 'admin',
                 'desc' => 'Why the admin is slow: screen load times, plugins loading files everywhere, Heartbeat API control and dashboard widgets.'],
             // Family 3.6.1: in both hubs (owner 2026-11-05) – Site Toolkit "Speed" and Store Toolkit "Store speed" (after
             // Store Speed Test). One plugin, one page; the hub that holds the page: page_hub().
-            'loadmanager'    => ['group' => 'speed', 'order' => 24, 'hub' => ['site', 'woo'], 'hub_group' => ['woo' => 'woo-speed'], 'hub_order' => ['woo' => 86], 'color' => '#3F74F2', 'name' => 'Load Manager', 'plugin' => 'Clearyvo Load Manager', 'page' => 'sitechecker-load-manager', 'folder' => 'clearyvo-load-manager', 'module' => 'loadmanager',
+            'pagecache'      => ['group' => 'speed', 'order' => 25, 'color' => '#3F74F2', 'name' => 'Page Cache', 'plugin' => 'Clearyvo Site Speed', 'page' => 'sitechecker-page-cache', 'folder' => 'clearyvo-site-speed', 'carrier' => 'clearyvo-site-speed', 'alt' => ['clearyvo-page-cache', 'clearyvo-site-speed'], 'module' => 'pagecache',
+                'desc' => 'Stores finished pages as files and serves them to visitors before WordPress starts; safe for WooCommerce and signed-in users.',
+                'pro'  => ['Preload: pages are back in the cache right after it is cleared, and every day', 'Cloudflare cleared together with the page cache', 'A separate cache for phones', 'Page lifetimes per page type and address', 'Delayed analytics, ad and chat scripts, pages loaded ahead on hover, minified HTML, CSS and JavaScript, Heartbeat control']],
+            'objectcache'    => ['group' => 'speed', 'order' => 26, 'color' => '#3F74F2', 'name' => 'Object Cache', 'plugin' => 'Clearyvo Site Speed', 'page' => 'sitechecker-object-cache', 'folder' => 'clearyvo-site-speed', 'carrier' => 'clearyvo-site-speed', 'alt' => ['clearyvo-object-cache', 'clearyvo-site-speed'], 'module' => 'objectcache',
+                'desc' => 'Keeps database results in Redis between requests, so the admin, the cart and signed-in pages load faster too.'],
+            'loadmanager'    => ['group' => 'speed', 'order' => 24, 'hub' => ['site', 'woo'], 'hub_group' => ['woo' => 'woo-speed'], 'hub_order' => ['woo' => 86], 'color' => '#3F74F2', 'name' => 'Load Manager', 'plugin' => 'Clearyvo Site Speed', 'page' => 'sitechecker-load-manager', 'folder' => 'clearyvo-site-speed', 'alt' => ['clearyvo-load-manager'], 'module' => 'loadmanager',
                 'desc' => 'Measures what each plugin costs on every page type, unloads plugins where they are not used with rules you test first, verifies the saving and rolls back automatically on errors.',
-                'pro'  => ['URL pattern rules (e.g. /landing/*), also for pages whose type is not known in advance', 'Every suggested rule created in Test Mode with one click', 'A weekly re-profile in the background', 'Email alerts: a rule was turned off after errors, and a plugin made pages slower after an update']],
+                // Family 3.7.7: URL pattern rules and store pages are free (Load Manager 0.2.4).
+                'pro'  => ['Every suggested rule created in Test Mode with one click', 'A weekly re-profile in the background', 'Email alerts: a rule was turned off after errors, and a plugin made pages slower after an update']],
             // Security and backup
-            'carbon'         => ['group' => 'speed', 'order' => 23, 'color' => '#3F74F2', 'name' => 'Carbon Checker', 'plugin' => 'Clearyvo Carbon Checker', 'page' => 'sitechecker-carbon', 'folder' => 'clearyvo-carbon-checker', 'module' => 'carbon', 'legacy_pages' => ['clearyvo-carbon-checker'],
+            'carbon'         => ['group' => 'speed', 'order' => 23, 'color' => '#3F74F2', 'name' => 'Carbon Checker', 'plugin' => 'Clearyvo Site Speed', 'page' => 'sitechecker-carbon', 'folder' => 'clearyvo-site-speed', 'alt' => ['clearyvo-carbon-checker'], 'carrier' => 'clearyvo-site-speed', 'module' => 'carbon', 'legacy_pages' => ['clearyvo-carbon-checker'],
                 'desc' => 'Page weight and the CO2 each page view causes (Sustainable Web Design model), with the fixes that save the most.'],
-            'pluginchecker'  => ['group' => 'security', 'order' => 30, 'color' => '#E8506F', 'name' => 'Vulnerability Checker', 'plugin' => 'Clearyvo Vulnerability Checker', 'page' => 'wp-pluginchecker', 'folder' => 'clearyvo-vulnerability-checker', 'alt' => ['clearyvo-plugin-health', 'pluginchecker', 'wp-pluginchecker'], 'module' => 'plugins',   // family 3.4.3: renamed from Clearyvo Plugin Health (clearyvo-plugin-health); id, page, options unchanged
+            'pluginchecker'  => ['group' => 'security', 'order' => 30, 'color' => '#E8506F', 'name' => 'Vulnerability Checker', 'plugin' => 'Clearyvo Security', 'page' => 'wp-pluginchecker', 'folder' => 'clearyvo-security', 'carrier' => 'clearyvo-security', 'alt' => ['clearyvo-vulnerability-checker', 'clearyvo-plugin-health', 'pluginchecker', 'wp-pluginchecker'], 'module' => 'plugins',   // family 3.4.3: renamed from Clearyvo Plugin Health (clearyvo-plugin-health); id, page, options unchanged
                 'desc' => 'Outdated, abandoned, closed and vulnerable plugins and themes, and a Tidy up for fresh-install leftovers.',
                 'pro'  => ['Email alert when a new vulnerability affects an installed plugin or theme, or a plugin is closed']],
-            'security'       => ['group' => 'security', 'order' => 31, 'color' => '#E8506F', 'name' => 'Security Checker', 'page' => 'sitechecker-security', 'plugin' => 'Clearyvo Security Checker', 'folder' => 'clearyvo-security-checker', 'module' => 'security',
+            'security'       => ['group' => 'security', 'order' => 31, 'color' => '#E8506F', 'name' => 'Security Checker', 'page' => 'sitechecker-security', 'plugin' => 'Clearyvo Security', 'folder' => 'clearyvo-security', 'alt' => ['clearyvo-security-checker'], 'carrier' => 'clearyvo-security', 'module' => 'security',
                 'desc' => 'Admin accounts, file editing, exposed files, login and REST settings.'],
-            'ssl'            => ['group' => 'security', 'order' => 32, 'color' => '#E8506F', 'name' => 'SSL Checker', 'plugin' => 'Clearyvo SSL Checker', 'page' => 'sitechecker-ssl', 'folder' => 'clearyvo-ssl-checker', 'module' => 'ssl', 'merged' => ['clearyvo-renewal-checker'], 'legacy_pages' => ['clearyvo-renewal-checker'],
+            'ssl'            => ['group' => 'security', 'order' => 32, 'color' => '#E8506F', 'name' => 'SSL Checker', 'plugin' => 'Clearyvo SSL & Server Health', 'page' => 'sitechecker-ssl', 'folder' => 'clearyvo-ssl-checker', 'module' => 'ssl', 'merged' => ['clearyvo-renewal-checker'], 'legacy_pages' => ['clearyvo-renewal-checker'],
                 'desc' => 'Certificate expiry and trust, HTTPS redirects and mixed content, with fixes for http:// links and insecure resources, plus a renewal list for domains, hosting and licences.',
                 'pro'  => ['Email alerts before the certificate expires (30, 14, 7 and 1 days ahead by default), also for your other hosts', 'Email reminders before domain, hosting and licence renewals']],
-            'backupchecker'  => ['group' => 'security', 'order' => 33, 'color' => '#E8506F', 'name' => 'Site Backup', 'plugin' => 'Clearyvo Site Backup', 'page' => 'wp-backupchecker', 'folder' => 'clearyvo-site-backup', 'alt' => ['backupchecker', 'wp-backupchecker', 'wp-backupchecker-free'], 'module' => 'backup',
-                'desc' => 'Backups in small, resumable steps, with a size report and a standalone restorer.',
-                'pro'  => ['Remote copies of every finished backup to S3-compatible storage (Amazon S3, Backblaze B2, Wasabi, Cloudflare R2, DigitalOcean Spaces), uploaded in small resumable steps', 'Keep the newest remote copies (default 7) and delete older ones', 'Restore from a remote copy: download it back into the backup list with one click']],
             // SEO and content
             'seochecker'     => ['group' => 'seo', 'order' => 2, 'color' => '#8D5CF0', 'name' => 'Clearyvo SEO', 'menu' => 'SEO', 'plugin' => 'Clearyvo SEO', 'page' => 'wp-seochecker', 'folder' => 'clearyvo-seo', 'alt' => ['clearyvo-image-alt-seo', 'image-alt-seo-checker', 'wp-image-alt-seo-checker', 'wp-seochecker-free'], 'module' => 'seo',
                 'desc' => 'Complete SEO without keyword stuffing: real image ALT texts from page context, titles and descriptions, schema, sitemap, redirects, a full site audit and import from Yoast and Rank Math.',
                 'pro'  => ['AI image descriptions with your own Claude or OpenAI key, in the background and on upload', 'Internal link ideas for pages nobody links to', 'Structured data: LocalBusiness and Service', 'Search Console import: keyword conflicts and ideas', 'Image loading fixes: lazy-loaded hero image, missing width and height', 'Scheduled audits by email and a white-label report']],
-            'linkchecker'    => ['group' => 'seo', 'order' => 3, 'color' => '#8D5CF0', 'name' => 'Broken Links', 'plugin' => 'Clearyvo Broken Link Checker', 'page' => 'wp-linkchecker', 'folder' => 'clearyvo-broken-links', 'alt' => ['linkchecker', 'wp-linkchecker', 'wp-linkchecker-free'], 'module' => 'links',
+            'linkchecker'    => ['group' => 'seo', 'order' => 3, 'color' => '#8D5CF0', 'name' => 'Broken Links', 'plugin' => 'Clearyvo Broken Links', 'page' => 'wp-linkchecker', 'folder' => 'clearyvo-broken-links', 'alt' => ['linkchecker', 'wp-linkchecker', 'wp-linkchecker-free'], 'module' => 'links',
                 'desc' => 'Broken links, redirects and missing images on every page, menus and footers included, fixed where they are written.',
                 'pro'  => ['Weekly email of new broken links', 'For a dead link to another site: the latest archived copy (Internet Archive Wayback Machine) and one-click "Replace with the archived copy"']],
-            'indexing'       => ['group' => 'seo', 'order' => 4, 'color' => '#8D5CF0', 'name' => 'Indexing Checker', 'page' => 'sitechecker-indexing', 'plugin' => 'Clearyvo Indexing Checker', 'folder' => 'clearyvo-indexing-checker', 'module' => 'indexing',
+            'spell'          => ['group' => 'seo', 'order' => 7, 'color' => '#8D5CF0', 'name' => 'Spell Checker', 'plugin' => 'Clearyvo Spell Checker', 'page' => 'sitechecker-spell', 'folder' => 'clearyvo-spell-checker', 'module' => 'spell',
+                'desc' => 'Spelling mistakes on every post and page, checked in your browser with Hunspell dictionaries (US, UK, Canadian and Australian English) and fixed from the list.',
+                'pro'  => ['More languages: German, French, Spanish, Italian, Dutch, Polish, Portuguese, Hungarian and more, also per language on multilingual sites', 'Scheduled checks with an email of new mistakes', 'More places: WooCommerce products, SEO titles and descriptions, image ALT text, menus and widgets', 'Replace a misspelled word everywhere at once']],
+            'indexing'       => ['group' => 'seo', 'order' => 4, 'color' => '#8D5CF0', 'name' => 'Indexing Checker', 'page' => 'sitechecker-indexing', 'plugin' => 'Clearyvo SEO', 'folder' => 'clearyvo-seo', 'alt' => ['clearyvo-indexing-checker'], 'carrier' => 'clearyvo-seo', 'module' => 'indexing',
                 'desc' => 'Sitemap against the real pages, robots.txt, stray noindex and "Discourage search engines", with one-click fixes you can undo, and IndexNow for Bing, Yandex and others.',
                 'pro'  => ['Google index status of every sitemap page from the Search Console URL Inspection API: indexed, crawled or discovered but not indexed, noindex, canonical issues and the last crawl', 'Email alert when pages drop out of Google\'s index']],
-            'schema'         => ['group' => 'seo', 'order' => 5, 'color' => '#8D5CF0', 'name' => 'Schema Checker', 'page' => 'sitechecker-schema', 'plugin' => 'Clearyvo Schema Checker', 'folder' => 'clearyvo-schema-checker', 'module' => 'schema',
+            'schema'         => ['group' => 'seo', 'order' => 5, 'color' => '#8D5CF0', 'name' => 'Schema Checker', 'page' => 'sitechecker-schema', 'plugin' => 'Clearyvo SEO', 'folder' => 'clearyvo-seo', 'alt' => ['clearyvo-schema-checker'], 'carrier' => 'clearyvo-seo', 'module' => 'schema',
                 'desc' => 'Structured data on the pages: missing required fields and invalid values.'],
-            'content'        => ['group' => 'seo', 'order' => 6, 'color' => '#8D5CF0', 'name' => 'Content Checker', 'plugin' => 'Clearyvo Content Checker', 'page' => 'sitechecker-content', 'folder' => 'clearyvo-content-checker', 'module' => 'content', 'merged' => ['clearyvo-content-decay-checker'], 'legacy_pages' => ['cvcd-content-decay', 'clearyvo-content-decay-checker', 'sitechecker-leftovers'],
+            'content'        => ['group' => 'seo', 'order' => 6, 'color' => '#8D5CF0', 'name' => 'Content Checker', 'plugin' => 'Clearyvo SEO', 'page' => 'sitechecker-content', 'folder' => 'clearyvo-seo', 'alt' => ['clearyvo-content-checker'], 'carrier' => 'clearyvo-seo', 'module' => 'content', 'merged' => ['clearyvo-content-decay-checker'], 'legacy_pages' => ['cvcd-content-decay', 'clearyvo-content-decay-checker', 'sitechecker-leftovers'],
                 'desc' => 'Which posts to refresh first: a freshness score from outdated years, age, thin text, orphan posts and broken internal links, plus near-duplicates, old drafts and leftover shortcodes, terms and custom fields.',
-                'pro'  => ['Search Console import: posts that lose clicks, impressions or ranking move up the priority list']],
-            'permalinks'     => ['group' => 'seo', 'order' => 8, 'color' => '#8D5CF0', 'name' => 'Permalink Checker', 'plugin' => 'Clearyvo Permalink Checker', 'page' => 'sitechecker-permalinks', 'folder' => 'clearyvo-permalink-checker', 'module' => 'permalinks',
+                // Family 3.7.7: the Search Console import is free (WordPress.org guideline 5: no locked features in a free plugin).
+            ],
+            'permalinks'     => ['group' => 'seo', 'order' => 8, 'color' => '#8D5CF0', 'name' => 'Permalink Checker', 'plugin' => 'Clearyvo Broken Links', 'page' => 'sitechecker-permalinks', 'folder' => 'clearyvo-broken-links', 'alt' => ['clearyvo-permalink-checker'], 'carrier' => 'clearyvo-broken-links', 'module' => 'permalinks',
                 'desc' => 'Permalink settings, outdated rewrite rules, pages that return 404, slug conflicts and server rewrite setup.'],
-            'translation'    => ['group' => 'seo', 'order' => 7, 'color' => '#8D5CF0', 'name' => 'Translation Checker', 'page' => 'sitechecker-translation', 'plugin' => 'Clearyvo Translation Checker', 'folder' => 'clearyvo-translation-checker', 'module' => 'translation',
+            'translation'    => ['group' => 'seo', 'order' => 7, 'color' => '#8D5CF0', 'name' => 'Translation Checker', 'page' => 'sitechecker-translation', 'plugin' => 'Clearyvo Spell Checker', 'folder' => 'clearyvo-spell-checker', 'alt' => ['clearyvo-translation-checker'], 'carrier' => 'clearyvo-spell-checker', 'module' => 'translation',
                 'desc' => 'Missing and outdated translations with WPML or Polylang.'],
             // Cleanup
             'junkchecker'    => ['group' => 'cleanup', 'order' => 50, 'color' => '#6C7E99', 'name' => 'Database Cleanup', 'plugin' => 'Clearyvo Database Cleanup', 'page' => 'wp-database-junkchecker', 'folder' => 'clearyvo-database-cleanup', 'alt' => ['database-junkchecker', 'wp-database-junkchecker'], 'module' => 'database',
                 'desc' => 'Database junk and the plugin that left it: Action Scheduler tables, leftovers, autoload bloat, orphaned data, revisions and transients.'],
-            'spacechecker'   => ['group' => 'cleanup', 'order' => 51, 'color' => '#6C7E99', 'name' => 'Disk Space', 'plugin' => 'Clearyvo Disk Space', 'page' => 'wp-spacechecker', 'folder' => 'clearyvo-disk-space', 'alt' => ['spacechecker', 'wp-spacechecker', 'wp-spacechecker-free'], 'module' => 'space',
+            'spacechecker'   => ['group' => 'cleanup', 'order' => 51, 'color' => '#6C7E99', 'name' => 'Disk Space', 'plugin' => 'Clearyvo Media Cleanup', 'page' => 'wp-spacechecker', 'folder' => 'clearyvo-media-cleanup', 'carrier' => 'clearyvo-media-cleanup', 'alt' => ['clearyvo-disk-space', 'spacechecker', 'wp-spacechecker', 'wp-spacechecker-free'], 'module' => 'space',
                 'desc' => 'What takes up your hosting space: folders, logs, forgotten archives and thumbnails. Read-only.'],
             // Server
-            'hosting'        => ['group' => 'server', 'order' => 60, 'color' => '#6C7E99', 'name' => 'Hosting Checker', 'page' => 'sitechecker-hosting', 'plugin' => 'Clearyvo Hosting Checker', 'folder' => 'clearyvo-hosting-checker', 'module' => 'hosting',
+            'hosting'        => ['group' => 'server', 'order' => 60, 'color' => '#6C7E99', 'name' => 'Hosting Checker', 'page' => 'sitechecker-hosting', 'plugin' => 'Clearyvo SSL & Server Health', 'folder' => 'clearyvo-ssl-checker', 'alt' => ['clearyvo-hosting-checker'], 'carrier' => 'clearyvo-ssl-checker', 'module' => 'hosting',
                 'desc' => 'PHP version, limits, OPcache and object cache, database server and how well the hosting fits.'],
-            'errorlog'       => ['group' => 'server', 'order' => 61, 'color' => '#6C7E99', 'name' => 'Error Log', 'page' => 'sitechecker-errors', 'plugin' => 'Clearyvo Error Log', 'folder' => 'clearyvo-error-log', 'module' => 'errorlog',
+            'errorlog'       => ['group' => 'server', 'order' => 61, 'color' => '#6C7E99', 'name' => 'Error Log', 'page' => 'sitechecker-errors', 'plugin' => 'Clearyvo SSL & Server Health', 'folder' => 'clearyvo-ssl-checker', 'alt' => ['clearyvo-error-log'], 'carrier' => 'clearyvo-ssl-checker', 'module' => 'errorlog',
                 'desc' => 'PHP errors grouped and explained in plain words, with the plugin that causes them.',
                 'pro'  => ['Email alert when a new fatal error appears']],
-            'cron'           => ['group' => 'server', 'order' => 62, 'color' => '#6C7E99', 'name' => 'Cron Checker', 'plugin' => 'Clearyvo Cron Checker', 'page' => 'sitechecker-cron', 'folder' => 'clearyvo-cron-checker', 'module' => 'cron',
+            'cron'           => ['group' => 'server', 'order' => 62, 'color' => '#6C7E99', 'name' => 'Cron Checker', 'plugin' => 'Clearyvo SSL & Server Health', 'page' => 'sitechecker-cron', 'folder' => 'clearyvo-ssl-checker', 'alt' => ['clearyvo-cron-checker'], 'carrier' => 'clearyvo-ssl-checker', 'module' => 'cron',
                 'desc' => 'Does WP-Cron run at all? Late, stuck and duplicated events, events of removed plugins, and which plugin runs what.'],
             // Privacy
-            'email'          => ['group' => 'server', 'order' => 63, 'color' => '#6C7E99', 'name' => 'Email Checker', 'plugin' => 'Clearyvo Email Checker', 'page' => 'sitechecker-email', 'folder' => 'clearyvo-email-checker', 'module' => 'email', 'legacy_pages' => ['clearyvo-email-checker'],
+            'email'          => ['group' => 'server', 'order' => 63, 'color' => '#6C7E99', 'name' => 'Email Checker', 'plugin' => 'Clearyvo SSL & Server Health', 'page' => 'sitechecker-email', 'folder' => 'clearyvo-ssl-checker', 'alt' => ['clearyvo-email-checker'], 'carrier' => 'clearyvo-ssl-checker', 'module' => 'email', 'legacy_pages' => ['clearyvo-email-checker'],
                 'desc' => 'Why WordPress and WooCommerce emails do not arrive or land in spam: test email, sending plugin, sender address, SPF, DKIM, DMARC and MX.'],
             'privacychecker' => ['group' => 'privacy', 'order' => 70, 'color' => '#D9468F', 'name' => 'Privacy Audit', 'plugin' => 'Clearyvo Privacy Audit', 'page' => 'wp-privacychecker', 'folder' => 'clearyvo-privacy-audit', 'alt' => ['privacychecker', 'wp-privacychecker'], 'module' => 'privacy',
                 'desc' => 'Third parties the pages contact before consent, the cookies they set, Consent Mode and the privacy policy page.'],
@@ -1148,7 +1159,7 @@ final class WPSiteChecker_Family {
      * ("Install", "Get it") to a site that does not have them; a checker that is not released yet is not pointed to.
      * Each family version lists the plugins released by then (filter wpsitechecker_wporg_live).
      */
-    const WPORG_LIVE = ['clearyvo-media-cleanup', 'clearyvo-seo', 'clearyvo-broken-links', 'clearyvo-translate'];
+    const WPORG_LIVE = ['clearyvo-media-cleanup', 'clearyvo-seo', 'clearyvo-broken-links', 'clearyvo-translate', 'clearyvo-database-cleanup'];
 
     /** Is the free plugin of this catalog entry in the WordPress.org directory (or a Pro add-on, sold on the site)? */
     static function available($id) {
@@ -1199,7 +1210,14 @@ final class WPSiteChecker_Family {
         if (!current_user_can('edit_posts') || self::hub_running($hub) || ($hub === 'site' && self::core_active())) return;   // the hub lists every checker itself
         $by = self::plugin_files(); $cards = ''; $n = 0;
         $ids = array_merge([self::hub($hub)['id']], array_keys(array_filter(self::flagships(), function ($c, $id) use ($hub) { return self::in_hub($id, $hub); }, ARRAY_FILTER_USE_BOTH)));
+        $cat = self::catalog();
+        $ids = array_merge(array_filter($ids, function ($i) use ($cat) { return empty($cat[$i]['carrier']); }), array_filter($ids, function ($i) use ($cat) { return !empty($cat[$i]['carrier']); }));   // 3.8.6: a plugin's own entry before its merged modules (stable on PHP 7.4)
+        $seen = [];
+        if (!empty($cat[$current]['folder'])) $seen[$cat[$current]['folder']] = true;
         foreach ($ids as $id) {
+            $f = $cat[$id]['folder'] ?? '';
+            if ($f !== '' && isset($seen[$f])) continue;   // 3.8.6: one card per plugin
+            if ($f !== '') $seen[$f] = true;
             if ($id === $current || !WPSiteChecker_Family_Health::requirements_met($id)) continue;
             list($st) = self::state($id, $by);
             if ($st === 'on' || ($st === 'missing' && !self::available($id))) continue;   // 3.7.3: only released plugins
@@ -1210,7 +1228,7 @@ final class WPSiteChecker_Family {
         if (!self::available(self::hub($hub)['id'])) $sub = __('Each checker is useful on its own.', 'clearyvo-media-cleanup');   // 3.7.3: the hub is not released yet
         else $sub = $hub === 'woo' ? __('Each checker is useful on its own. Store Toolkit brings the WooCommerce checkers together: one menu, one Store health score, and one-click install of every free store checker.', 'clearyvo-media-cleanup')
             : __('Each checker is useful on its own. Site Toolkit brings them together: one menu, one Site health score, and one-click install of every free checker.', 'clearyvo-media-cleanup');
-        echo '<div class="wpsc-fam"><h2>' . esc_html__('More from Clearyvo', 'clearyvo-media-cleanup') . '</h2><p class="sub">' . esc_html($sub) . '</p><div class="wpsc-fam-cards">' . $cards . '</div></div>';   // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+        self::out('<div class="wpsc-fam"><h2>' . esc_html__('More from Clearyvo', 'clearyvo-media-cleanup') . '</h2><p class="sub">' . esc_html($sub) . '</p><div class="wpsc-fam-cards">' . $cards . '</div></div>');
     }
 
     /** A one-line pointer to another tool, in context ("Large image folder? ..."). Returns '' when it makes no sense. */
@@ -1297,7 +1315,7 @@ final class WPSiteChecker_Family {
         $html = '<div class="wpsc-promo' . ($hide !== '' ? ' has-hide' : '') . '" data-cvf-pro="' . esc_attr($id) . '">' . $pic . '<div class="wpsc-promo-b"><h3><span class="wpsc-pro-tag">Pro</span> ' . esc_html($title) . '</h3><p>' . esc_html($text) . '</p>'
             . ($li ? '<ul>' . $li . '</ul>' : '')
             . '<p class="wpsc-promo-cta"><a class="button button-primary" href="' . esc_url(self::shop_url()) . '" target="_blank" rel="noopener">' . esc_html($cta) . '<span class="screen-reader-text"> ' . esc_html__('(opens in a new tab)', 'clearyvo-media-cleanup') . '</span></a> ' . $also . '</p>' . $hide . '</div></div>';
-        echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- every part is escaped above; the style block is a constant.
+        self::out($html);
     }
 
     // ---- the hub menu -----------------------------------------------------------------------------------
@@ -1327,7 +1345,13 @@ final class WPSiteChecker_Family {
         // "X is now part of Y" notice (wpsc_moved, removed from the address bar after display).
         foreach (self::catalog() as $id => $c) {
             if (empty($c['legacy_pages']) || empty($c['page']) || !in_array($page, (array) $c['legacy_pages'], true)) continue;
-            $args = array_diff_key(array_map(function ($v) { return is_scalar($v) ? sanitize_text_field(wp_unslash((string) $v)) : ''; }, $_GET), ['page' => 1]);   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- redirect only; values sanitised.
+            // Family 3.7.4: names and values sanitised; a name that sanitize_key() changes is dropped, never passed on.
+            $args = [];
+            foreach ((array) $_GET as $k => $v) {   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- redirect only, nothing is changed.
+                $key = sanitize_key((string) $k);
+                if ($key === '' || $key !== (string) $k || $key === 'page' || !is_scalar($v)) continue;
+                $args[$key] = sanitize_text_field(wp_unslash((string) $v));
+            }
             if (!empty($c['merged'])) $args['wpsc_moved'] = $id;
             wp_safe_redirect(add_query_arg(array_map('rawurlencode', $args), self::admin_url('admin.php?page=' . $c['page'])));
             exit;
@@ -1466,7 +1490,7 @@ final class WPSiteChecker_Family {
             $d = $arc($a0, $a1, $R);
             $dim .= '<path d="' . $d . '" stroke="' . $c . '" stroke-width="12" fill="none" opacity=".16"/>';
             $on = $score !== null && $v1 <= $score + 100 / $n / 2;
-            $hot .= '<path class="seg hot" data-v="' . round($v1, 2) . '" d="' . $d . '" stroke="' . $c . '" stroke-width="12" fill="none" style="opacity:' . ($on ? 1 : 0) . '" filter="url(#wpscGlow)"/>';
+            $hot .= '<path class="seg hot" data-v="' . round($v1, 2) . '" d="' . $d . '" stroke="' . $c . '" stroke-width="12" fill="none" opacity="' . ($on ? 1 : 0) . '" filter="url(#wpscGlow)"/>';
         }
         $h .= $dim . $hot;
         for ($v = 0; $v <= 100; $v += 5) {
@@ -1475,7 +1499,7 @@ final class WPSiteChecker_Family {
             if ($major) { $l = $P($ang, $R - 40); $h .= '<text class="lbl" x="' . $l[0] . '" y="' . ($l[1] + 3.5) . '" text-anchor="middle">' . $v . '</text>'; }
         }
         $rot = $score === null ? -135 : round($score * 2.7 - 135, 2);
-        $h .= '<g class="needle" style="transform:rotate(' . $rot . 'deg);transform-origin:' . $cx . 'px ' . $cy . 'px"><g transform="translate(' . $cx . ' ' . $cy . ')" filter="url(#wpscGlow)"><path d="M-3.6 6 L0 -' . ($R - 18) . ' L3.6 6 Z" fill="#f8fafc"/></g></g>'
+        $h .= '<g class="needle" data-cx="' . $cx . '" data-cy="' . $cy . '" transform="rotate(' . $rot . ' ' . $cx . ' ' . $cy . ')"><g transform="translate(' . $cx . ' ' . $cy . ')" filter="url(#wpscGlow)"><path d="M-3.6 6 L0 -' . ($R - 18) . ' L3.6 6 Z" fill="#f8fafc"/></g></g>'
             . '<circle cx="' . $cx . '" cy="' . $cy . '" r="15" fill="url(#wpscHub)" stroke="#475569" stroke-width="1.5"/><circle cx="' . $cx . '" cy="' . $cy . '" r="5" fill="#f8fafc"/>'
             . '<text class="num" x="' . $cx . '" y="' . ($cy + 78) . '" text-anchor="middle">' . ($score === null ? '–' : (int) $score) . '</text>'
             . '<text class="of" x="' . $cx . '" y="' . ($cy + 98) . '" text-anchor="middle">' . esc_html($hub === 'woo' ? __('STORE HEALTH', 'clearyvo-media-cleanup') : __('SITE HEALTH', 'clearyvo-media-cleanup')) . '</text></svg>';
@@ -1574,7 +1598,7 @@ final class WPSiteChecker_Family {
             if ($parts && current_user_can('activate_plugins')) $more = '<p class="more">' . esc_html(implode(' ', $parts)) . ' <a href="' . esc_url(self::admin_url('admin.php?page=' . self::hub($hub)['modules'])) . '">' . esc_html__('Manage checkers', 'clearyvo-media-cleanup') . '</a></p>';
         } elseif (!$core) {
             $chips = '';
-            foreach ($missing as $id => $stt) { $c = $cat[$id]; $chips .= '<span class="chip">' . self::logo($id, 18) . ' ' . esc_html($c['name']) . ($stt === 'installed' ? ' · ' . esc_html__('inactive', 'clearyvo-media-cleanup') : '') . '</span>'; }
+            $seen = []; foreach ($missing as $id => $stt) { $c = $cat[$id]; $fk = (string) ($c['folder'] ?? $id); if (isset($seen[$fk])) continue; $seen[$fk] = 1; $chips .= '<span class="chip">' . self::logo($id, 18) . ' ' . esc_html(preg_replace('/^Clearyvo /', '', (string) ($c['plugin'] ?? $c['name']))) . ($stt === 'installed' ? ' · ' . esc_html__('inactive', 'clearyvo-media-cleanup') : '') . '</span>'; }
             $pitch = $hub === 'woo'
                 ? __('Store Toolkit gives your Clearyvo checkers for WooCommerce one menu and one Store health score, and installs any other free store checker with one click.', 'clearyvo-media-cleanup')
                 : __('Site Toolkit gives your Clearyvo checkers one menu and one Site health score, and installs any other free checker with one click.', 'clearyvo-media-cleanup');
@@ -1670,7 +1694,7 @@ final class WPSiteChecker_Family {
             __('Checkout accessibility check of the product, cart and checkout pages (European Accessibility Act)', 'clearyvo-media-cleanup'),
             __('WooCommerce database cleanup: expired sessions, old background tasks and their logs, leftovers of deleted orders', 'clearyvo-media-cleanup'),
             __('EU VAT (OSS) check of your cross-border EU sales against the EUR 10,000 threshold (information, not tax advice)', 'clearyvo-media-cleanup'),
-            __('One-click WooCommerce speed fixes with "Fix all safe items", and Load Manager included, with store rules', 'clearyvo-media-cleanup'),
+            __('One-click WooCommerce speed fixes with "Fix all safe items"', 'clearyvo-media-cleanup'),
         ]);
         $out = [];
         foreach ($points as $f) if (is_scalar($f) && (string) $f !== '') $out[] = (string) $f;
@@ -1770,7 +1794,7 @@ final class WPSiteChecker_Family {
             // Family 3.4: the hub's "Install your first checkers".
             if ($woo) do_action('wpsitechecker_store_empty'); else do_action('wpsitechecker_dashboard_empty');
         } else {
-            echo self::fill_panel($d); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts in health_parts() and fix_list_html(); SVG markup that wp_kses() would remove.
+            self::out(self::fill_panel($d));   // 3.7.5: through wp_kses() with the SVG tags of allowed_html()
         }
         if ($woo) do_action('wpsitechecker_store_after'); else do_action('wpsitechecker_dashboard_after');
         if (!$woo) do_action('wpsitechecker_dashboard_license');   // family 3.6.1: a paid add-on shows its own licence form here

@@ -77,6 +77,7 @@ final class WPMC_Scan {
         if ($u['base'] === '' || $u['err']) wp_send_json_error(__('The uploads folder is not accessible.', 'clearyvo-media-cleanup'));
         if (get_transient(self::LOCK)) wp_send_json_error(__('Another request is running. Try again in a moment.', 'clearyvo-media-cleanup'));
         foreach (['files', 'edges', 'scanfiles', 'refs'] as $t) $wpdb->query($wpdb->prepare('TRUNCATE TABLE %i', WPMC_DB::t($t)));
+        if (class_exists('WPMC_Live', false)) WPMC_Live::reset();   // 1.26.3: the live-page check belongs to one scan
         $j = ['phase' => 'meta', 'cur' => 0, 'started' => time(), 'incomplete' => [], 'notes' => [], 'ref_ok' => true, 'missing' => 0];
         self::save($j);
         wp_send_json_success(['done' => false, 'message' => __('Scan started.', 'clearyvo-media-cleanup'), 'pct' => 0]);

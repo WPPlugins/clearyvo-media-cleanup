@@ -15,10 +15,11 @@
 		return 1 - Math.pow( 1 - x, 3 );
 	}
 	function set( v ) {
-		nd.style.transform = 'rotate(' + ( v * 2.7 - 135 ) + 'deg)';
+		// SVG transform attribute: inline styles on SVG are removed by wp_kses, so the pivot is given here.
+		nd.setAttribute( 'transform', 'rotate(' + ( v * 2.7 - 135 ) + ' ' + nd.getAttribute( 'data-cx' ) + ' ' + nd.getAttribute( 'data-cy' ) + ')' );
 		nm.textContent = Math.round( v );
 		for ( var i = 0; i < sg.length; i++ ) {
-			sg[ i ].style.opacity = parseFloat( sg[ i ].getAttribute( 'data-v' ) ) <= v ? 1 : 0;
+			sg[ i ].setAttribute( 'opacity', parseFloat( sg[ i ].getAttribute( 'data-v' ) ) <= v ? 1 : 0 );
 		}
 	}
 	set( 0 );

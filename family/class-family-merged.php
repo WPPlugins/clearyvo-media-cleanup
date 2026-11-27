@@ -6,8 +6,8 @@ if (!defined('ABSPATH')) exit;
  *
  * With two or more separate checkers (or the Site Toolkit plugin, Clearyvo Pro, a Pro add-on) their own top-level
  * menus give way to one "Clearyvo Hub" menu (WPSiteChecker_Family::show()). Users who never installed Site Toolkit
- * thought their plugins had gone, so the first time this happens on a site an administrator sees, on every admin
- * screen until they dismiss it: "Your Clearyvo plugins are now together under Clearyvo Hub in the admin menu." with the
+ * thought their plugins had gone, so the first time this happens on a site an administrator sees, on the Plugins screen
+ * and the Clearyvo page only (family 3.7.5), until they dismiss it or for 30 days at most: "Your Clearyvo plugins are now together under Clearyvo Hub in the admin menu." with the
  * names of the plugins that moved (owner 2026-11-08, docs/DECISIONS.md).
  *
  * When (once per site; a later split and merge does not show it again):
@@ -138,6 +138,10 @@ final class WPSiteChecker_Family_Merged {
 
     /** admin_notices: the notice, with "Open Clearyvo Hub" and a dismiss button (AJAX; a plain link without JavaScript). */
     static function notice() {
+        // Family 3.7.5: only on the Plugins screen and the Clearyvo menu page, never on other admin screens.
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+        $page   = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';   // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read only, to know the screen.
+        if (!($screen && in_array($screen->id, ['plugins'], true)) && $page !== WPSiteChecker_Family::SLUG) return;
         $moved = self::pending();
         if (!$moved) return;
         $hub   = WPSiteChecker_Family::hub_label('site');

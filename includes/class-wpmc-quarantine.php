@@ -391,7 +391,13 @@ final class WPMC_Quarantine {
                 if (!$ids) throw new Exception(__('Nothing selected.', 'clearyvo-media-cleanup'));
                 $rows = $wpdb->get_results($wpdb->prepare('SELECT * FROM %i WHERE id IN (' . implode(',', array_fill(0, count($ids), '%d')) . ')', array_merge([$t], $ids)));
             }
+            $since = gmdate('Y-m-d H:i:s', time() - 1);
             list($moved, $bytes, $skipped) = self::process($rows, $dry, $n);
+            if (!$dry && $moved && class_exists('WPSiteChecker_Family_Activity', false)) {
+                // 1.25.1: logged under Recent changes; Undo puts the files back.
+                $qids = array_map('intval', (array) $wpdb->get_col($wpdb->prepare("SELECT id FROM %i WHERE status IN ('quarantined','q_att') AND created >= %s", WPMC_DB::t('quarantine'), $since)));
+                WPSiteChecker_Family_Activity::log('mediachecker', 'quarantine', sprintf('Moved %d image file(s) to the quarantine (%s)', $moved, size_format($bytes)), $qids ? ['do' => 'restore', 'ids' => $qids] : null);
+            }
             // How far did it get? A cut-short request continues after the last processed row.
             $cut = $n < count($rows);
             if ($cat !== '') { $done = !$cut && count($rows) < self::BATCH; $next = $n ? (int) $rows[$n - 1]->id : $cursor; $rest = ''; }
@@ -424,8 +430,10 @@ final class WPMC_Quarantine {
         global $wpdb;
         $items = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE status='q_att' AND id IN (" . implode(',', array_fill(0, count($ids), '%d')) . ')', array_merge([WPMC_DB::t('quarantine')], $ids)));
         list($ok, $errs) = self::restore($ids);
-        $msg = $items ? sprintf(/* translators: %d: number */ __('%d restored to their original place (Media Library items with all their files, back in the Media Library).', 'clearyvo-media-cleanup'), $ok)
-            : sprintf(/* translators: %d: number */ __('%d file(s) restored to their original place.', 'clearyvo-media-cleanup'), $ok);
+        if ($ok && class_exists('WPSiteChecker_Family_Activity', false)) WPSiteChecker_Family_Activity::log('mediachecker', 'restore', sprintf('Restored %d item(s) from the quarantine', $ok));   // 1.25.1
+        // 1.25.3: singular and plural spelled out.
+        $msg = $items ? sprintf(/* translators: %d: number */ _n('%d image restored to its original place, back in the Media Library with all its sizes.', '%d images restored to their original place, back in the Media Library with all their sizes.', $ok, 'clearyvo-media-cleanup'), $ok)
+            : sprintf(/* translators: %d: number */ _n('%d file restored to its original place.', '%d files restored to their original place.', $ok, 'clearyvo-media-cleanup'), $ok);
         wp_send_json_success(['message' => $msg . ($errs ? ' ' . __('Problems:', 'clearyvo-media-cleanup') . ' ' . implode('; ', array_slice($errs, 0, 5)) : '')]);
     }
 
